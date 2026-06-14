@@ -13,9 +13,11 @@ class Exp(NanoExp):
         self.num_classes = 1
         self.input_size = (640, 640)
         self.test_size = (640, 640)
-        self.random_size = (15, 25)
-        self.eval_interval = 1
-        self.data_num_workers = 0  # Windows multiprocessing compatibility
+
+        self.random_size = (15, 20)
+
+        self.eval_interval = 5  # validate every 5 epochs to save time
+        self.data_num_workers = 4  # parallel data loading (Windows-safe with absolute paths)
         self.exp_name = Path(__file__).stem
         self.data_dir = str(
             Path(__file__).resolve().parents[4]
@@ -58,6 +60,90 @@ class Exp(NanoExp):
             img_size=self.test_size,
             preproc=ValTransform(legacy=legacy),
         )
+
+    def get_data_loader(self, batch_size, is_distributed, no_aug=False, cache_img: str = None):
+        from yolox.data import (
+            TrainTransform,
+            YoloBatchSampler,
+            DataLoader,
+            InfiniteSampler,
+            MosaicDetection,
+            worker_init_reset_seed,
+        )
+        from yolox.utils import wait_for_the_master
+        import torch.distributed as dist
+
+        if self.dataset is None:
+            with wait_for_the_master():
+                assert cache_img is None, \
+                    "cache_img must be None if you didn't create self.dataset before launch"
+                self.dataset = self.get_dataset(cache=False, cache_type=cache_img)
+
+        self.dataset = MosaicDetection(
+            dataset=self.dataset,
+            mosaic=not no_aug,
+            img_size=self.input_size,
+            preproc=TrainTransform(
+                max_labels=120,
+                flip_prob=self.flip_prob,
+                hsv_prob=self.hsv_prob),
+            degrees=self.degrees,
+            translate=self.translate,
+            mosaic_scale=self.mosaic_scale,
+            mixup_scale=self.mixup_scale,
+            shear=self.shear,
+            enable_mixup=self.enable_mixup,
+            mosaic_prob=self.mosaic_prob,
+            mixup_prob=self.mixup_prob,
+        )
+
+        if is_distributed:
+            batch_size = batch_size // dist.get_world_size()
+
+        sampler = InfiniteSampler(len(self.dataset), seed=self.seed if self.seed else 0)
+
+        batch_sampler = YoloBatchSampler(
+            sampler=sampler,
+            batch_size=batch_size,
+            drop_last=False,
+            mosaic=not no_aug,
+        )
+
+        dataloader_kwargs = {
+            "num_workers": self.data_num_workers,
+            "pin_memory": True,
+            "persistent_workers": self.data_num_workers > 0,
+        }
+        dataloader_kwargs["batch_sampler"] = batch_sampler
+        dataloader_kwargs["worker_init_fn"] = worker_init_reset_seed
+
+        train_loader = DataLoader(self.dataset, **dataloader_kwargs)
+        return train_loader
+
+    def get_eval_loader(self, batch_size, is_distributed, **kwargs):
+        from yolox.utils import wait_for_the_master
+        import torch
+        import torch.distributed as dist
+
+        valdataset = self.get_eval_dataset(**kwargs)
+
+        if is_distributed:
+            batch_size = batch_size // dist.get_world_size()
+            sampler = torch.utils.data.distributed.DistributedSampler(
+                valdataset, shuffle=False
+            )
+        else:
+            sampler = torch.utils.data.SequentialSampler(valdataset)
+
+        dataloader_kwargs = {
+            "num_workers": self.data_num_workers,
+            "pin_memory": True,
+            "sampler": sampler,
+            "persistent_workers": self.data_num_workers > 0,
+        }
+        dataloader_kwargs["batch_size"] = batch_size
+        val_loader = torch.utils.data.DataLoader(valdataset, **dataloader_kwargs)
+        return val_loader
 
     def get_trainer(self, args):
         from yolox.core import Trainer
