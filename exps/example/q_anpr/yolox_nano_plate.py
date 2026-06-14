@@ -14,10 +14,10 @@ class Exp(NanoExp):
         self.input_size = (640, 640)
         self.test_size = (640, 640)
 
-        self.random_size = (15, 20)
+        self.random_size = (15, 25)
 
         self.eval_interval = 5  # validate every 5 epochs to save time
-        self.data_num_workers = 4  # parallel data loading (Windows-safe with absolute paths)
+        self.data_num_workers = 0  # Windows multiprocessing is unstable; keep 0
         self.exp_name = Path(__file__).stem
         self.data_dir = str(
             Path(__file__).resolve().parents[4]
@@ -139,7 +139,6 @@ class Exp(NanoExp):
             "num_workers": self.data_num_workers,
             "pin_memory": True,
             "sampler": sampler,
-            "persistent_workers": self.data_num_workers > 0,
         }
         dataloader_kwargs["batch_size"] = batch_size
         val_loader = torch.utils.data.DataLoader(valdataset, **dataloader_kwargs)
