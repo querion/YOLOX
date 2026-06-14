@@ -1,7 +1,7 @@
 # Train plate detector on Windows with PYTHONPATH and ninja PATH set correctly.
 $ErrorActionPreference = "Stop"
 
-$repoRoot = Split-Path -Parent $MyInvocation.MyCommand.Path | Split-Path -Parent
+$repoRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
 $env:PYTHONPATH = $repoRoot
 $env:PATH = "$repoRoot\venv_yolox\Scripts;$env:PATH"
 
