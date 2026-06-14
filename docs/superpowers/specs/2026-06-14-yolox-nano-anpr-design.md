@@ -20,6 +20,7 @@ Also deliver:
 - Custom YOLOX experiment files (`YOLOX/exps/example/q_anpr/`).
 - ONNX export helper (`YOLOX/tools/export_q_anpr_onnx.py`).
 - ONNX inference verification script (`YOLOX/tools/verify_q_anpr_onnx.py`).
+- Cascaded inference script (`YOLOX/tools/inference_vehicle_plate.py`) that detects vehicles, expands each box by 10–20%, then searches for plates inside the expanded ROI.
 
 ## 2. Requirements
 
@@ -60,7 +61,8 @@ YOLOX/
 ├── tools/
 │   ├── convert_qdataset_vehicle_to_coco.py
 │   ├── export_q_anpr_onnx.py
-│   └── verify_q_anpr_onnx.py
+│   ├── verify_q_anpr_onnx.py
+│   └── inference_vehicle_plate.py
 ├── datasets/
 │   └── qdataset_vehicle/                # generated COCO dataset
 ├── models/
@@ -77,6 +79,7 @@ YOLOX/
 3. Train plate model with `tools/train.py -f exps/example/q_anpr/yolox_nano_plate.py` using official `yolox_nano.pth` pretrained weights.
 4. Export both models to ONNX at 640×640 with `tools/export_q_anpr_onnx.py`.
 5. Verify both ONNX files with `tools/verify_q_anpr_onnx.py` on sample images.
+6. Run cascaded vehicle→plate inference with `tools/inference_vehicle_plate.py`.
 
 ## 6. Training Configuration
 
@@ -113,21 +116,41 @@ The verification script:
 5. Draws vehicle and plate detections.
 6. Prints per-model output shape and sample detection count.
 
-## 9. Error Handling
+## 9. Cascaded Vehicle → Plate Inference
+
+`tools/inference_vehicle_plate.py` runs the full ANPR detection flow:
+1. Load `yolox_nano_vehicle.onnx` and `yolox_nano_plate.onnx`.
+2. Run vehicle detection on the full image.
+3. For each detected vehicle:
+   - Expand the bounding box by a configurable margin (default 10–20%).
+   - Crop the expanded ROI from the original image.
+   - Run the plate detector on the crop (resized to 640×640).
+   - Map detected plate coordinates back to the original image.
+4. Output combined vehicle + plate bounding boxes.
+5. Draw and save a visualization.
+
+Configuration:
+- `--vehicle-margin` (default 0.15 = 15% expansion on each side).
+- `--vehicle-conf-threshold` and `--plate-conf-threshold`.
+- `--nms-threshold` for each model.
+- COCO vehicle class filter (car, bus, truck, motorcycle, etc.) applied to vehicle outputs.
+
+## 10. Error Handling
 
 - Conversion script checks that every referenced image exists and logs skipped labels.
 - Export script validates checkpoint paths and warns on shape mismatches.
 - Verification script validates ONNX opset, input shape, and output dimensions; exits with a clear message on failure.
 
-## 10. Testing Plan
+## 11. Testing Plan
 
 1. Run vehicle COCO conversion and inspect JSON with `pycocotools`.
 2. Smoke-test plate training for 2 epochs.
 3. Export both models to ONNX.
 4. Run verification script on a Qdataset test image.
-5. Confirm both ONNX files run under ONNX Runtime CPU.
+5. Run cascaded inference script on a Qdataset test image.
+6. Confirm both ONNX files run under ONNX Runtime CPU.
 
-## 11. Decisions
+## 12. Decisions
 
 | Decision | Choice |
 |---|---|
@@ -140,7 +163,8 @@ The verification script:
 | Epoch saving | Every 5th epoch for plate model |
 | ONNX opset | 11 |
 | Output location | `YOLOX/models/` |
+| Vehicle ROI expansion | 10–20% (default 15%) before plate search |
 
-## 12. Open Questions
+## 13. Open Questions
 
 None at design time.
