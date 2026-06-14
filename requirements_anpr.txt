@@ -1,0 +1,13 @@
+# Extra dependencies for YOLOX ANPR task
+# Install after base YOLOX requirements: pip install -r requirements_anpr.txt
+
+# NumPy must stay <2 for PyTorch 2.0.1 compatibility
+numpy<2
+
+pycocotools>=2.0.6
+onnx>=1.14.0
+onnxruntime-gpu>=1.15.0
+onnxsim>=0.4.33
+
+# Pin opencv-python to a NumPy-1.x-compatible release
+opencv-python==4.8.1.78
