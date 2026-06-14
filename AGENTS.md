@@ -25,22 +25,37 @@ Windows PowerShell:
 ### Install / update dependencies
 ```powershell
 pip install -r requirements.txt
-pip install pycocotools onnx onnxruntime-gpu
+pip install -r requirements_anpr.txt
 ```
 
-### Convert Qdataset vehicle labels to COCO
+### Important: PYTHONPATH on Windows
+When running YOLOX tools directly (not as `python -m`), add the repo root to `PYTHONPATH`:
 ```powershell
-python tools/convert_qdataset_vehicle_to_coco.py
+$env:PYTHONPATH="C:\Users\Maxim\source\repos\querion\YOLOX"
 ```
 
 ### Train plate detector
+Default 300 epochs:
 ```powershell
-python tools/train.py -f exps/example/q_anpr/yolox_nano_plate.py -d 1 -b 8 --fp16 -o -c models/yolox_nano.pth
+$env:PYTHONPATH="C:\Users\Maxim\source\repos\querion\YOLOX"; python tools/train.py -f exps/example/q_anpr/yolox_nano_plate.py -d 1 -b 8 --fp16 -o -c models/yolox_nano.pth
 ```
 
-### Export model to ONNX (640×640)
+Override epochs (e.g. smoke test):
 ```powershell
-python tools/export_q_anpr_onnx.py -f exps/example/q_anpr/yolox_nano_plate.py -c models/yolox_nano_plate_best.pth --output-name models/yolox_nano_plate.onnx
+$env:PYTHONPATH="C:\Users\Maxim\source\repos\querion\YOLOX"; python tools/train.py -f exps/example/q_anpr/yolox_nano_plate.py -d 1 -b 8 --fp16 -o -c models/yolox_nano.pth max_epoch 10
+```
+
+**Note:** If evaluation fails with `RuntimeError: Ninja is required to load C++ extensions`, ensure `venv_yolox\Scripts` is in your `PATH` so `ninja.exe` is found.
+
+### Export models to ONNX (640×640)
+Vehicle (COCO-pretrained):
+```powershell
+python tools/export_q_anpr_onnx.py -f exps/example/q_anpr/yolox_nano_vehicle.py -c models/yolox_nano.pth --output-name models/yolox_nano_vehicle.onnx
+```
+
+Plate (fine-tuned):
+```powershell
+python tools/export_q_anpr_onnx.py -f exps/example/q_anpr/yolox_nano_plate.py -c YOLOX_outputs/yolox_nano_plate/latest_ckpt.pth --output-name models/yolox_nano_plate.onnx
 ```
 
 ### Verify ONNX outputs
@@ -48,13 +63,26 @@ python tools/export_q_anpr_onnx.py -f exps/example/q_anpr/yolox_nano_plate.py -c
 python tools/verify_q_anpr_onnx.py --vehicle models/yolox_nano_vehicle.onnx --plate models/yolox_nano_plate.onnx --image Q-ANPR/datasets/Qdataset/test/images/<sample>.jpg
 ```
 
+### Cascaded vehicle → plate inference
+```powershell
+python tools/inference_vehicle_plate.py --image Q-ANPR/datasets/Qdataset/test/images/<sample>.jpg --output vehicle_plate_result.jpg
+```
+
 ## Project Layout
 ```
 YOLOX/
 ├── venv_yolox/                          # Python 3.10 + CUDA env
 ├── exps/example/q_anpr/                 # Custom experiment files
-├── tools/                               # Conversion, export, verification scripts
+├── tools/                               # Conversion, export, verification, inference scripts
+│   ├── export_q_anpr_onnx.py
+│   ├── verify_q_anpr_onnx.py
+│   ├── inference_vehicle_plate.py
+│   └── q_anpr_onnx_utils.py
 ├── models/                              # Final .onnx files and checkpoints
+│   ├── yolox_nano_vehicle.onnx
+│   ├── yolox_nano_plate.onnx
+│   └── yolox_nano.pth                   # official pretrained weights (not committed)
+├── YOLOX_outputs/                       # training artifacts (not committed)
 ├── datasets/                            # COCO-format datasets (created by conversion scripts)
 └── docs/superpowers/specs/              # Design specifications
 ```
@@ -76,3 +104,8 @@ YOLOX/
 - `YOLOX/exps/default/yolox_nano.py` — base nano experiment.
 - `PP-YOLOE-Detection/dataset/Qdataset_plate/annotations/` — existing plate-only COCO labels.
 - `Q-ANPR/datasets/Qdataset/` — source YOLO-format dataset with `plate` and `vehicle` classes.
+
+## Notes
+- The vehicle model is exported directly from COCO-pretrained weights; no Qdataset vehicle training is required.
+- The plate model shipped in this repo was trained for **1 epoch** as a pipeline smoke test. For production use, train for 50–300 epochs depending on target accuracy and available time.
+- Model weights and datasets are **not** committed to git.
