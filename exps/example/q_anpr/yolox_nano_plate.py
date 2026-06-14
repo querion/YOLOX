@@ -14,6 +14,7 @@ class Exp(NanoExp):
         self.input_size = (640, 640)
         self.test_size = (640, 640)
         self.random_size = (15, 25)
+        self.eval_interval = 1
         self.exp_name = Path(__file__).stem
         self.data_dir = str(
             Path(__file__).resolve().parents[4]
@@ -36,11 +37,13 @@ class Exp(NanoExp):
                 self._last_ap = 0.0
 
             def evaluate_and_save_model(self):
+                from yolox.utils import is_parallel
+
                 if self.use_model_ema:
                     evalmodel = self.ema_model.ema
                 else:
                     evalmodel = self.model
-                    if self.is_parallel(evalmodel):
+                    if is_parallel(evalmodel):
                         evalmodel = evalmodel.module
 
                 from yolox.utils import adjust_status
