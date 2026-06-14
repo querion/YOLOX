@@ -25,13 +25,16 @@ class Exp(NanoExp):
         self.train_ann = "instances_train.json"
         self.val_ann = "instances_val.json"
         self.test_ann = "instances_test.json"
-        # Save a checkpoint every 5 epochs in addition to best/latest
-        self.save_history_ckpt = True
+        # We handle history checkpoints manually every 5 epochs
+        self.save_history_ckpt = False
 
     def get_trainer(self, args):
         from yolox.core import Trainer
 
-        trainer = Trainer(self, args)
-        # Save every 5th epoch
-        trainer.save_interval = 5
-        return trainer
+        class PlateTrainer(Trainer):
+            def after_epoch(self):
+                super().after_epoch()
+                if (self.epoch + 1) % 5 == 0 and self.rank == 0:
+                    self.save_ckpt(f"epoch_{self.epoch + 1}", ap=self.best_ap)
+
+        return PlateTrainer(self, args)
