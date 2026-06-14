@@ -34,18 +34,36 @@ When running YOLOX tools directly (not as `python -m`), add the repo root to `PY
 $env:PYTHONPATH="C:\Users\Maxim\source\repos\querion\YOLOX"
 ```
 
-### Train plate detector
-Default 300 epochs:
+### Train plate detector (Windows helper)
+Run the provided PowerShell helper from the `YOLOX/` directory. It sets `PYTHONPATH` and adds `ninja.exe` to `PATH`:
 ```powershell
-$env:PYTHONPATH="C:\Users\Maxim\source\repos\querion\YOLOX"; python tools/train.py -f exps/example/q_anpr/yolox_nano_plate.py -d 1 -b 8 --fp16 -o -c models/yolox_nano.pth
+.\train_plate.ps1
+```
+
+Override epochs or batch size via splatting:
+```powershell
+.\train_plate.ps1 max_epoch 50
+```
+
+### Train plate detector (manual)
+Default 300 epochs, batch 64:
+```powershell
+$env:PYTHONPATH="C:\Users\Maxim\source\repos\querion\YOLOX"
+$env:PATH="C:\Users\Maxim\source\repos\querion\YOLOX\venv_yolox\Scripts;$env:PATH"
+python tools/train.py -f exps/example/q_anpr/yolox_nano_plate.py -d 1 -b 64 --fp16 -o -c models/yolox_nano.pth
 ```
 
 Override epochs (e.g. smoke test):
 ```powershell
-$env:PYTHONPATH="C:\Users\Maxim\source\repos\querion\YOLOX"; python tools/train.py -f exps/example/q_anpr/yolox_nano_plate.py -d 1 -b 8 --fp16 -o -c models/yolox_nano.pth max_epoch 10
+python tools/train.py -f exps/example/q_anpr/yolox_nano_plate.py -d 1 -b 64 --fp16 -o -c models/yolox_nano.pth max_epoch 10
 ```
 
-**Note:** If evaluation fails with `RuntimeError: Ninja is required to load C++ extensions`, ensure `venv_yolox\Scripts` is in your `PATH` so `ninja.exe` is found.
+### Speed tips
+- The experiment uses `data_num_workers=4` and `persistent_workers=True` for faster Windows data loading.
+- Validation runs every 5 epochs (`eval_interval=5`) because the validation set is ~21k images.
+- If you have enough RAM, add `--cache ram` to cache training images in memory (143k × 640×640 needs ~30–50 GB RAM; use `--cache disk` if RAM is limited but SSD is fast).
+
+**Note:** If evaluation fails with `RuntimeError: Ninja is required to load C++ extensions`, ensure `venv_yolox\Scripts` is in your `PATH` so `ninja.exe` is found. The `train_plate.ps1` helper does this automatically.
 
 ### Export models to ONNX (640×640)
 Vehicle (COCO-pretrained):
