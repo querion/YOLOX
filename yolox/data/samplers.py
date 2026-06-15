@@ -68,8 +68,10 @@ class InfiniteSampler(Sampler):
 
     def __iter__(self):
         start = self._rank
-        yield from itertools.islice(
-            self._infinite_indices(), start, None, self._world_size
+        yield from (
+            int(idx) for idx in itertools.islice(
+                self._infinite_indices(), start, None, self._world_size
+            )
         )
 
     def _infinite_indices(self):

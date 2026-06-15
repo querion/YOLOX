@@ -46,22 +46,24 @@ Override epochs or batch size via splatting:
 ```
 
 ### Train plate detector (manual)
-Default 300 epochs, batch 64:
+Default 300 epochs, batch 128:
 ```powershell
 $env:PYTHONPATH="C:\Users\Maxim\source\repos\querion\YOLOX"
 $env:PATH="C:\Users\Maxim\source\repos\querion\YOLOX\venv_yolox\Scripts;$env:PATH"
-python tools/train.py -f exps/example/q_anpr/yolox_nano_plate.py -d 1 -b 64 --fp16 -o -c models/yolox_nano.pth
+python tools/train.py -f exps/example/q_anpr/yolox_nano_plate.py -d 1 -b 128 --fp16 -o -c models/yolox_nano.pth
 ```
 
 Override epochs (e.g. smoke test):
 ```powershell
-python tools/train.py -f exps/example/q_anpr/yolox_nano_plate.py -d 1 -b 64 --fp16 -o -c models/yolox_nano.pth max_epoch 10
+python tools/train.py -f exps/example/q_anpr/yolox_nano_plate.py -d 1 -b 128 --fp16 -o -c models/yolox_nano.pth max_epoch 10
 ```
 
 ### Speed tips
-- The experiment uses `data_num_workers=4` and `persistent_workers=True` for faster Windows data loading.
+- The experiment uses `data_num_workers=4` with `persistent_workers=False` for stable Windows spawn-based multiprocessing.
+- `yolox/data/samplers.py` was patched so `InfiniteSampler` yields plain Python `int` indices (Windows spawn cannot pass 0-dim torch tensors to workers).
+- `yolox/layers/__init__.py` was patched to skip JIT-compiled `fast_cocoeval` on Windows and fall back to pure-Python `pycocotools` COCOeval.
 - Validation runs every 5 epochs (`eval_interval=5`) because the validation set is ~21k images.
-- If you have enough RAM, add `--cache ram` to cache training images in memory (143k × 640×640 needs ~30–50 GB RAM; use `--cache disk` if RAM is limited but SSD is fast).
+- Caching is not enabled by default; 143k × 640×640 images need too much RAM for this machine.
 
 **Note:** If evaluation fails with `RuntimeError: Ninja is required to load C++ extensions`, ensure `venv_yolox\Scripts` is in your `PATH` so `ninja.exe` is found. The `train_plate.ps1` helper does this automatically.
 
@@ -78,11 +80,13 @@ python tools/export_q_anpr_onnx.py -f exps/example/q_anpr/yolox_nano_plate.py -c
 
 ### Verify ONNX outputs
 ```powershell
-python tools/verify_q_anpr_onnx.py --vehicle models/yolox_nano_vehicle.onnx --plate models/yolox_nano_plate.onnx --image Q-ANPR/datasets/Qdataset/test/images/<sample>.jpg
+$env:PYTHONPATH="C:\Users\Maxim\source\repos\querion\YOLOX"
+python tools/verify_q_anpr_onnx.py --vehicle models/yolox_nano_vehicle.onnx --plate models/yolox_nano_plate.onnx --image Q-ANPR/datasets/Qdataset/test/images/<sample>.jpg --output verify_output.jpg
 ```
 
 ### Cascaded vehicle → plate inference
 ```powershell
+$env:PYTHONPATH="C:\Users\Maxim\source\repos\querion\YOLOX"
 python tools/inference_vehicle_plate.py --image Q-ANPR/datasets/Qdataset/test/images/<sample>.jpg --output vehicle_plate_result.jpg
 ```
 
@@ -117,13 +121,8 @@ YOLOX/
 - Never commit secrets, API keys, or absolute user paths.
 - Keep the new environment self-contained inside `YOLOX/venv_yolox/`.
 
-## Useful References
-- `YOLOX/docs/train_custom_data.md` — official custom training guide.
-- `YOLOX/exps/default/yolox_nano.py` — base nano experiment.
-- `PP-YOLOE-Detection/dataset/Qdataset_plate/annotations/` — existing plate-only COCO labels.
-- `Q-ANPR/datasets/Qdataset/` — source YOLO-format dataset with `plate` and `vehicle` classes.
-
-## Notes
-- The vehicle model is exported directly from COCO-pretrained weights; no Qdataset vehicle training is required.
-- The plate model shipped in this repo was trained for **1 epoch** as a pipeline smoke test. For production use, train for 50–300 epochs depending on target accuracy and available time.
-- Model weights and datasets are **not** committed to git.
+## Known Issues / Workarounds
+- **ONNX preprocessing must NOT divide by 255.** `tools/q_anpr_onnx_utils.py::preprocess` returns raw 0-255 pixel values (matching `ValTransform`/`preproc`). `postprocess` accepts a `scale` argument to rescale boxes back to original image coordinates.
+- **Windows multiprocessing:** Never use `persistent_workers=True`; it hangs/deadlocks with PyTorch spawn. Keep `data_num_workers=4` and `persistent_workers=False`.
+- **Plate-only class id:** The plate model is single class with COCO-style category id `0` (no textual class name).
+- **Plate model smoke-test accuracy:** The current `yolox_nano_plate.onnx` was exported from a 1-epoch checkpoint and reached AP 54.08 / AP50 88.5 on validation.

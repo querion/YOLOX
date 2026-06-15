@@ -17,7 +17,8 @@ class Exp(NanoExp):
         self.random_size = (15, 25)
 
         self.eval_interval = 5  # validate every 5 epochs to save time
-        self.data_num_workers = 0  # Windows multiprocessing is unstable; keep 0
+        self.data_num_workers = 4  # Windows spawn works with persistent_workers=False
+        self.persistent_workers = False  # True causes hangs/deadlocks on Windows
         self.exp_name = Path(__file__).stem
         self.data_dir = str(
             Path(__file__).resolve().parents[4]
@@ -112,7 +113,7 @@ class Exp(NanoExp):
         dataloader_kwargs = {
             "num_workers": self.data_num_workers,
             "pin_memory": True,
-            "persistent_workers": self.data_num_workers > 0,
+            "persistent_workers": self.persistent_workers and self.data_num_workers > 0,
         }
         dataloader_kwargs["batch_sampler"] = batch_sampler
         dataloader_kwargs["worker_init_fn"] = worker_init_reset_seed

@@ -27,9 +27,9 @@ def make_parser():
 def run_model(session, img, num_classes, conf, nms_thr):
     from q_anpr_onnx_utils import preprocess
 
-    input_blob, _ = preprocess(img)
+    input_blob, scale = preprocess(img)
     outputs = session.run(None, {session.get_inputs()[0].name: input_blob})[0]
-    dets = postprocess(outputs, num_classes=num_classes, conf_thre=conf, nms_thre=nms_thr)
+    dets = postprocess(outputs, num_classes=num_classes, conf_thre=conf, nms_thre=nms_thr, scale=scale)
     return dets
 
 

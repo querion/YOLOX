@@ -48,9 +48,9 @@ def expand_box(x1, y1, x2, y2, margin, img_w, img_h):
 
 
 def run_session(session, img, num_classes, conf, nms_thr):
-    input_blob, _ = preprocess(img)
+    input_blob, scale = preprocess(img)
     outputs = session.run(None, {session.get_inputs()[0].name: input_blob})[0]
-    dets = postprocess(outputs, num_classes=num_classes, conf_thre=conf, nms_thre=nms_thr)
+    dets = postprocess(outputs, num_classes=num_classes, conf_thre=conf, nms_thre=nms_thr, scale=scale)
     return dets
 
 

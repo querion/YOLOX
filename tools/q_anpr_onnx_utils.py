@@ -18,7 +18,6 @@ def preprocess(img, input_size=(640, 640)):
     padded = np.full((input_size[0], input_size[1], 3), 114, dtype=np.uint8)
     padded[:nh, :nw, :] = resized
     padded = padded.transpose(2, 0, 1).astype(np.float32)
-    padded /= 255.0
     return np.expand_dims(padded, 0), scale
 
 
@@ -71,10 +70,11 @@ def nms(boxes, scores, nms_thr=0.65):
     return keep
 
 
-def postprocess(outputs, num_classes=80, conf_thre=0.25, nms_thre=0.65):
+def postprocess(outputs, num_classes=80, conf_thre=0.25, nms_thre=0.65, scale=1.0):
     """Decode YOLOX outputs and apply NMS.
 
-    Returns list of [x1, y1, x2, y2, score, class_id].
+    Returns list of [x1, y1, x2, y2, score, class_id] in original image
+    coordinates when ``scale`` is passed from ``preprocess``.
     """
     predictions = decode_outputs(outputs, input_size=(640, 640))
 
@@ -84,6 +84,9 @@ def postprocess(outputs, num_classes=80, conf_thre=0.25, nms_thre=0.65):
     boxes[:, 1] = predictions[:, 1] - predictions[:, 3] / 2.0
     boxes[:, 2] = predictions[:, 0] + predictions[:, 2] / 2.0
     boxes[:, 3] = predictions[:, 1] + predictions[:, 3] / 2.0
+
+    if scale != 1.0:
+        boxes /= scale
 
     obj_scores = predictions[:, 4:5]
     class_scores = predictions[:, 5 : 5 + num_classes]
