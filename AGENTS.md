@@ -58,6 +58,14 @@ Override epochs (e.g. smoke test):
 python tools/train.py -f exps/example/q_anpr/yolox_nano_plate.py -d 1 -b 128 --fp16 -o -c models/yolox_nano.pth max_epoch 10
 ```
 
+### Resume plate detector training to 30 epochs
+If a checkpoint already exists from a smoke test, resume and continue to 30 epochs. Batch 128 may OOM on a 24 GB GPU; use batch 64 if you see CUDA out-of-memory errors:
+```powershell
+$env:PYTHONPATH="C:\Users\Maxim\source\repos\querion\YOLOX"
+$env:PATH="C:\Users\Maxim\source\repos\querion\YOLOX\venv_yolox\Scripts;$env:PATH"
+python tools/train.py -f exps/example/q_anpr/yolox_nano_plate.py -d 1 -b 64 --fp16 -o -c YOLOX_outputs/yolox_nano_plate/latest_ckpt.pth --resume --start_epoch 7 max_epoch 30
+```
+
 ### Speed tips
 - The experiment uses `data_num_workers=4` with `persistent_workers=False` for stable Windows spawn-based multiprocessing.
 - `yolox/data/samplers.py` was patched so `InfiniteSampler` yields plain Python `int` indices (Windows spawn cannot pass 0-dim torch tensors to workers).
@@ -125,4 +133,4 @@ YOLOX/
 - **ONNX preprocessing must NOT divide by 255.** `tools/q_anpr_onnx_utils.py::preprocess` returns raw 0-255 pixel values (matching `ValTransform`/`preproc`). `postprocess` accepts a `scale` argument to rescale boxes back to original image coordinates.
 - **Windows multiprocessing:** Never use `persistent_workers=True`; it hangs/deadlocks with PyTorch spawn. Keep `data_num_workers=4` and `persistent_workers=False`.
 - **Plate-only class id:** The plate model is single class with COCO-style category id `0` (no textual class name).
-- **Plate model smoke-test accuracy:** The current `yolox_nano_plate.onnx` was exported from a 1-epoch checkpoint and reached AP 54.08 / AP50 88.5 on validation.
+- **Plate model accuracy:** The `yolox_nano_plate.onnx` was exported from a 30-epoch checkpoint and reached AP 69.55 / AP50 96.4 on validation.
