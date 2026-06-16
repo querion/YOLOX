@@ -295,7 +295,7 @@ def test_build_split_dataset(tmp_path):
     )
 
     assert (output_dir / "train" / "images" / "img1.jpg").exists()
-    ann_path = output_dir / "train" / "instances_train.json"
+    ann_path = output_dir / "annotations" / "instances_train.json"
     assert ann_path.exists()
     data = json.loads(ann_path.read_text())
     assert data["categories"] == categories
@@ -351,7 +351,7 @@ def test_build_split_dataset_missing_image_dropped(tmp_path):
     assert len(data["annotations"]) == 1
     assert num_images == 1
     assert num_annotations == 1
-    assert data["images"][0]["file_name"] == "images/present.jpg"
+    assert data["images"][0]["file_name"] == "present.jpg"
     assert data["annotations"][0]["image_id"] == 1
     assert (output_dir / "train" / "images" / "present.jpg").exists()
 
@@ -412,7 +412,7 @@ def test_build_split_dataset_deduplicates_basenames(tmp_path):
     assert num_images == 2
     assert num_annotations == 2
     file_names = {img["file_name"] for img in data["images"]}
-    assert file_names == {"images/img1.jpg", "images/img1_1.jpg"}
+    assert file_names == {"img1.jpg", "img1_1.jpg"}
     assert (output_dir / "train" / "images" / "img1.jpg").exists()
     assert (output_dir / "train" / "images" / "img1_1.jpg").exists()
 
@@ -490,13 +490,13 @@ def test_main_integration(tmp_path, monkeypatch, sample_coco_sources):
     total_images = 0
     total_annotations = 0
     for split in ("train", "val", "test"):
-        ann_path = output_dir / split / f"instances_{split}.json"
+        ann_path = output_dir / "annotations" / f"instances_{split}.json"
         assert ann_path.exists()
         data = json.loads(ann_path.read_text())
         total_images += len(data["images"])
         total_annotations += len(data["annotations"])
         for img in data["images"]:
-            assert (output_dir / split / img["file_name"]).exists()
+            assert (output_dir / split / "images" / img["file_name"]).exists()
     assert total_images == 4
     assert total_annotations == 4
 
@@ -527,12 +527,12 @@ def test_main_integration_symlink(tmp_path, monkeypatch, sample_coco_sources):
 
     total_images = 0
     for split in ("train", "val", "test"):
-        ann_path = output_dir / split / f"instances_{split}.json"
+        ann_path = output_dir / "annotations" / f"instances_{split}.json"
         assert ann_path.exists()
         data = json.loads(ann_path.read_text())
         total_images += len(data["images"])
         for img in data["images"]:
-            output_image = output_dir / split / img["file_name"]
+            output_image = output_dir / split / "images" / img["file_name"]
             assert output_image.exists()
             if not output_image.is_symlink():
                 assert any("symlink" in str(warning.message) for warning in recorded)
@@ -620,7 +620,7 @@ def test_main_zero_based_source_ids_no_duplicates(tmp_path, monkeypatch):
     total_images = 0
     all_annotation_ids = []
     for split in ("train", "val", "test"):
-        ann_path = output_dir / split / f"instances_{split}.json"
+        ann_path = output_dir / "annotations" / f"instances_{split}.json"
         data = json.loads(ann_path.read_text())
         ids = [img["id"] for img in data["images"]]
         assert len(ids) == len(set(ids)), f"duplicate image IDs in {split}"

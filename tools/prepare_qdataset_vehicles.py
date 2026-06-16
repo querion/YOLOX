@@ -285,10 +285,12 @@ def validate_split(json_path):
                 f"expected '{expected_name}' for id {cat_id}, got '{cat['name']}'"
             )
 
+    output_dir = json_path.parent.parent
+    split_name = json_path.stem.replace("instances_", "")
     missing = []
     for img_id in coco.getImgIds():
         img = coco.loadImgs(img_id)[0]
-        if not (json_path.parent / img["file_name"]).exists():
+        if not (output_dir / split_name / "images" / img["file_name"]).exists():
             missing.append(img["file_name"])
     if missing:
         raise FileNotFoundError(
@@ -300,14 +302,15 @@ def validate_split(json_path):
 
 
 def build_split_dataset(output_dir, split_name, images, annotations, categories, use_symlink=False):
-    """Write one split: copy images and write COCO JSON.
+    """Write one split: copy images to split/images/ and COCO JSON to annotations/.
 
     Images that cannot be found on disk are dropped from the output JSON along
     with their annotations. Output image basenames are deduplicated so that
     overlapping source basenames do not silently overwrite each other. If
     symlink creation fails, falls back to copying.
     """
-    split_dir = Path(output_dir) / split_name
+    output_dir = Path(output_dir)
+    split_dir = output_dir / split_name
     image_dir = split_dir / "images"
     if image_dir.exists():
         if image_dir.is_symlink():
@@ -353,7 +356,7 @@ def build_split_dataset(output_dir, split_name, images, annotations, categories,
             shutil.copy2(src_path, dst_path)
 
         new_img = img.copy()
-        new_img["file_name"] = f"images/{unique_basename}"
+        new_img["file_name"] = unique_basename
         kept_images.append(new_img)
         kept_image_ids.add(img["id"])
 
@@ -368,7 +371,9 @@ def build_split_dataset(output_dir, split_name, images, annotations, categories,
         "images": kept_images,
         "annotations": output_annotations,
     }
-    json_path = split_dir / f"instances_{split_name}.json"
+    ann_dir = output_dir / "annotations"
+    ann_dir.mkdir(parents=True, exist_ok=True)
+    json_path = ann_dir / f"instances_{split_name}.json"
     with open(json_path, "w", encoding="utf-8") as f:
         json.dump(output, f, indent=2)
     return json_path, len(kept_images), len(output_annotations)

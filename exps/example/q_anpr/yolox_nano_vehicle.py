@@ -23,9 +23,9 @@ class Exp(NanoExp):
             / "datasets"
             / "Qdataset_vehicles"
         )
-        self.train_ann = "train/instances_train.json"
-        self.val_ann = "val/instances_val.json"
-        self.test_ann = "test/instances_test.json"
+        self.train_ann = "instances_train.json"
+        self.val_ann = "instances_val.json"
+        self.test_ann = "instances_test.json"
         self.save_history_ckpt = False
 
     def get_dataset(self, cache: bool = False, cache_type: str = "ram"):
