@@ -82,6 +82,19 @@ $env:PATH="C:\Users\Maxim\source\repos\querion\YOLOX\venv_yolox\Scripts;$env:PAT
 python tools/train.py -f exps/example/q_anpr/yolox_nano_plate.py -d 1 -b 64 --fp16 -o -c YOLOX_outputs/yolox_nano_plate/latest_ckpt.pth --resume --start_epoch 7 max_epoch 30
 ```
 
+### Train vehicle detector
+Train for 50 epochs, batch 128, from the official YOLOX-Nano pretrained weights. Use batch 64 if you see CUDA out-of-memory errors:
+```powershell
+$env:PYTHONPATH="C:\Users\Maxim\source\repos\querion\YOLOX"
+$env:PATH="C:\Users\Maxim\source\repos\querion\YOLOX\venv_yolox\Scripts;$env:PATH"
+python tools/train.py -f exps/example/q_anpr/yolox_nano_vehicle.py -d 1 -b 128 --fp16 -o -c models/yolox_nano.pth max_epoch 50
+```
+
+Override epochs for a smoke test:
+```powershell
+python tools/train.py -f exps/example/q_anpr/yolox_nano_vehicle.py -d 1 -b 128 --fp16 -o -c models/yolox_nano.pth max_epoch 5
+```
+
 ### Speed tips
 - The experiment uses `data_num_workers=4` with `persistent_workers=False` for stable Windows spawn-based multiprocessing.
 - `yolox/data/samplers.py` was patched so `InfiniteSampler` yields plain Python `int` indices (Windows spawn cannot pass 0-dim torch tensors to workers).
