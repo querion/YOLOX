@@ -4,7 +4,13 @@ from pathlib import Path
 
 import pytest
 
-from tools.prepare_qdataset_vehicles import remap_categories, filter_dataset, dominant_class_split
+from tools.prepare_qdataset_vehicles import (
+    remap_categories,
+    filter_dataset,
+    dominant_class_split,
+    load_and_transform,
+    build_split_dataset,
+)
 
 
 NOI_CATEGORIES = [
@@ -157,4 +163,56 @@ def test_dominant_class_split_invalid_fractions():
         dominant_class_split(images, annotations, train_frac=0.8, val_frac=0.2)
     with pytest.raises(ValueError, match="train_frac \\+ val_frac must be less than 1"):
         dominant_class_split(images, annotations, train_frac=0.8, val_frac=0.3)
+
+
+def test_load_and_transform(tmp_path):
+    source_dir = tmp_path / "source"
+    source_dir.mkdir()
+    (source_dir / "img1.jpg").write_text("fake")
+    (source_dir / "img2.jpg").write_text("fake")
+
+    coco = {
+        "categories": [
+            {"id": 0, "name": "car"},
+            {"id": 1, "name": "bus"},
+        ],
+        "images": [
+            {"id": 1, "file_name": "img1.jpg", "height": 10, "width": 10},
+            {"id": 2, "file_name": "img2.jpg", "height": 10, "width": 10},
+        ],
+        "annotations": [
+            {"id": 10, "image_id": 1, "category_id": 0, "bbox": [0, 0, 1, 1], "area": 1, "iscrowd": 0},
+            {"id": 11, "image_id": 2, "category_id": 99, "bbox": [0, 0, 1, 1], "area": 1, "iscrowd": 0},
+        ],
+    }
+    json_path = tmp_path / "input.json"
+    json_path.write_text(json.dumps(coco))
+
+    mapping = {"car": "car", "bus": "bus"}
+    images, annotations = load_and_transform(json_path, source_dir, mapping)
+    assert len(images) == 1
+    assert images[0]["file_name"] == "img1.jpg"
+    assert len(annotations) == 1
+    assert annotations[0]["category_id"] == 0
+
+
+def test_build_split_dataset(tmp_path):
+    categories = [{"id": 0, "name": "car"}]
+    images = [{"id": 1, "file_name": "img1.jpg", "height": 10, "width": 10}]
+    annotations = [{"id": 10, "image_id": 1, "category_id": 0, "bbox": [0, 0, 1, 1], "area": 1, "iscrowd": 0}]
+
+    src_dir = tmp_path / "src"
+    src_dir.mkdir()
+    (src_dir / "img1.jpg").write_text("fake")
+
+    output_dir = tmp_path / "out"
+    build_split_dataset(output_dir, "train", images, annotations, categories, src_dir)
+
+    assert (output_dir / "train" / "images" / "img1.jpg").exists()
+    ann_path = output_dir / "train" / "instances_train.json"
+    assert ann_path.exists()
+    data = json.loads(ann_path.read_text())
+    assert data["categories"] == categories
+    assert len(data["images"]) == 1
+    assert len(data["annotations"]) == 1
 

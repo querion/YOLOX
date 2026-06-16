@@ -41,12 +41,27 @@ def remap_categories(annotations, source_id_to_name, source_to_target, name_to_t
     for ann in annotations:
         source_name = source_id_to_name.get(ann["category_id"])
         if source_name is None:
+            warnings.warn(
+                f"Unknown source category id {ann['category_id']}, skipping annotation {ann['id']}.",
+                UserWarning,
+                stacklevel=2,
+            )
             continue
         target_name = source_to_target.get(source_name)
         if target_name is None:
+            warnings.warn(
+                f"No target mapping for source category '{source_name}', skipping annotation {ann['id']}.",
+                UserWarning,
+                stacklevel=2,
+            )
             continue
         target_id = name_to_target_id.get(target_name)
         if target_id is None:
+            warnings.warn(
+                f"Unknown target category '{target_name}', skipping annotation {ann['id']}.",
+                UserWarning,
+                stacklevel=2,
+            )
             continue
         new_ann = ann.copy()
         new_ann["category_id"] = target_id
@@ -129,3 +144,123 @@ def dominant_class_split(images, annotations, train_frac=0.8, val_frac=0.1, seed
     val_ids = [image_ids[train_val_idx[i]] for i in val_idx]
     test_ids = [image_ids[i] for i in test_idx]
     return train_ids, val_ids, test_ids
+
+
+def load_and_transform(json_path, image_root, source_to_target):
+    """Load a source COCO dataset, remap categories, filter images."""
+    with open(json_path, "r", encoding="utf-8") as f:
+        data = json.load(f)
+
+    source_id_to_name = {c["id"]: c["name"] for c in data["categories"]}
+    remapped = remap_categories(
+        data["annotations"],
+        source_id_to_name,
+        source_to_target,
+        TARGET_CATEGORIES,
+    )
+    images, annotations = filter_dataset(data["images"], remapped)
+    return images, annotations
+
+
+def renumber(images, annotations):
+    """Renumber image and annotation IDs sequentially starting at 1."""
+    old_to_new_image_id = {img["id"]: i + 1 for i, img in enumerate(images)}
+    for img in images:
+        img["id"] = old_to_new_image_id[img["id"]]
+
+    for i, ann in enumerate(annotations):
+        ann["id"] = i + 1
+        ann["image_id"] = old_to_new_image_id[ann["image_id"]]
+    return images, annotations
+
+
+def build_split_dataset(output_dir, split_name, images, annotations, categories, src_image_root=None, use_symlink=False):
+    """Write one split: copy images and write COCO JSON."""
+    split_dir = Path(output_dir) / split_name
+    image_dir = split_dir / "images"
+    image_dir.mkdir(parents=True, exist_ok=True)
+
+    for img in images:
+        src_path = Path(img["file_name"])
+        if src_image_root is not None:
+            src_path = Path(src_image_root) / src_path
+        dst_path = image_dir / src_path.name
+        if not src_path.exists():
+            warnings.warn(f"Missing image, skipping: {src_path}", UserWarning, stacklevel=2)
+            continue
+        if use_symlink:
+            dst_path.symlink_to(src_path)
+        else:
+            shutil.copy2(str(src_path), str(dst_path))
+        img["file_name"] = f"images/{src_path.name}"
+
+    output = {
+        "info": {"description": f"Qdataset_vehicles {split_name} split", "version": "1.0"},
+        "licenses": [{"id": 1, "name": "Unknown", "url": ""}],
+        "categories": categories,
+        "images": images,
+        "annotations": annotations,
+    }
+    json_path = split_dir / f"instances_{split_name}.json"
+    with open(json_path, "w", encoding="utf-8") as f:
+        json.dump(output, f, indent=2)
+    return json_path
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Prepare Qdataset_vehicles")
+    parser.add_argument("--noi", required=True, help="Path to NOI COCO JSON")
+    parser.add_argument("--detrac", required=True, help="Path to DETRAC COCO JSON")
+    parser.add_argument("--output", required=True, help="Output dataset root")
+    parser.add_argument("--seed", type=int, default=42, help="Random seed for split")
+    parser.add_argument("--dry-run", action="store_true", help="Validate without writing")
+    parser.add_argument("--symlink", action="store_true", help="Symlink images instead of copy")
+    args = parser.parse_args()
+
+    noi_json = Path(args.noi)
+    detrac_json = Path(args.detrac)
+    noi_root = noi_json.parent
+    detrac_root = detrac_json.parent
+
+    noi_images, noi_anns = load_and_transform(noi_json, noi_root, NOI_MAPPING)
+    for img in noi_images:
+        img["file_name"] = str(noi_root / img["file_name"])
+    detrac_images, detrac_anns = load_and_transform(detrac_json, detrac_root, DETRAC_MAPPING)
+    for img in detrac_images:
+        img["file_name"] = str(detrac_root / img["file_name"])
+
+    all_images = noi_images + detrac_images
+    all_annotations = noi_anns + detrac_anns
+    all_images, all_annotations = renumber(all_images, all_annotations)
+
+    categories = [{"id": v, "name": k} for k, v in TARGET_CATEGORIES.items()]
+    train_ids, val_ids, test_ids = dominant_class_split(all_images, all_annotations, seed=args.seed)
+
+    def select(ids):
+        id_set = set(ids)
+        imgs = [img for img in all_images if img["id"] in id_set]
+        anns = [ann for ann in all_annotations if ann["image_id"] in id_set]
+        return imgs, anns
+
+    splits = {
+        "train": train_ids,
+        "val": val_ids,
+        "test": test_ids,
+    }
+
+    if args.dry_run:
+        print("Dry run: would create the following splits:")
+        for name, ids in splits.items():
+            imgs, anns = select(ids)
+            print(f"  {name}: {len(imgs)} images, {len(anns)} annotations")
+        return
+
+    for name, ids in splits.items():
+        imgs, anns = select(ids)
+        build_split_dataset(args.output, name, imgs, anns, categories, use_symlink=args.symlink)
+        print(f"Wrote {name}: {len(imgs)} images, {len(anns)} annotations")
+
+
+if __name__ == "__main__":
+    main()
+
