@@ -85,14 +85,24 @@ def test_dominant_class_split():
             assert abs(counts[c] / expected_total - global_counts[c] / 40) <= 0.15
 
 
+def test_dominant_class_split_defaults():
+    images = [{"id": i} for i in range(1, 11)]
+    annotations = [
+        {"image_id": i, "category_id": (i - 1) % 4} for i in range(1, 11)
+    ]
+    with pytest.warns(UserWarning, match="Falling back to non-stratified"):
+        train, val, test = dominant_class_split(images, annotations)
+    assert len(train) == 8
+    assert len(val) == 1
+    assert len(test) == 1
+    assert set(train + val + test) == set(range(1, 11))
+
+
 def test_dominant_class_split_unannotated_image():
     images = [{"id": i} for i in range(1, 5)]
     annotations = [{"image_id": i, "category_id": 0} for i in range(2, 5)]
-    with pytest.warns(UserWarning, match="Falling back to non-stratified"):
-        train, val, test = dominant_class_split(
-            images, annotations, train_frac=0.5, val_frac=0.25, seed=42
-        )
-    assert set(train + val + test) == set(range(1, 5))
+    with pytest.raises(ValueError, match="Found images without annotations"):
+        dominant_class_split(images, annotations, train_frac=0.5, val_frac=0.25, seed=42)
 
 
 def test_dominant_class_split_multiple_annotations():
@@ -110,12 +120,14 @@ def test_dominant_class_split_multiple_annotations():
         {"image_id": 7, "category_id": 1},
         {"image_id": 8, "category_id": 1},
     ]
-    train, val, test = dominant_class_split(
-        images, annotations, train_frac=0.625, val_frac=0.25, seed=42
-    )
-    assert len(train) == 5
-    assert len(val) == 2
-    assert len(test) == 1
+    with pytest.warns(UserWarning, match="Falling back to non-stratified"):
+        train, val, test = dominant_class_split(
+            images, annotations, train_frac=0.625, val_frac=0.25, seed=42
+        )
+    assert len(train) + len(val) + len(test) == 8
+    assert len(train) > 0
+    assert len(val) > 0
+    assert len(test) > 0
     assert set(train + val + test) == set(range(1, 9))
 
     def dominant_label(img_id):

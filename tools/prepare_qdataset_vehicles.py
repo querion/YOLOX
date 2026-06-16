@@ -4,6 +4,7 @@
 
 import argparse
 import json
+import math
 import shutil
 import warnings
 from collections import Counter
@@ -63,9 +64,10 @@ def filter_dataset(images, annotations):
 def dominant_class_split(images, annotations, train_frac=0.8, val_frac=0.1, seed=42):
     """Split images into train/val/test stratified by dominant category.
 
-    Stratification is best-effort. If a requested split is too small to contain
-    at least one example of every class, the split falls back to a non-stratified
-    ``ShuffleSplit`` and emits a ``UserWarning``.
+    Stratification is best-effort. If stratification is not feasible (e.g., a
+    requested split is too small to contain at least one example of every class),
+    the split falls back to a non-stratified ``ShuffleSplit`` and emits a
+    ``UserWarning``.
     """
     if train_frac <= 0 or val_frac <= 0:
         raise ValueError("train_frac and val_frac must be positive")
@@ -80,37 +82,40 @@ def dominant_class_split(images, annotations, train_frac=0.8, val_frac=0.1, seed
     for img in images:
         anns = image_id_to_anns.get(img["id"], [])
         if not anns:
-            # Fallback label for images without annotations.
-            # filter_dataset normally removes such images before splitting.
-            labels.append(-1)
-        else:
-            counts = Counter(a["category_id"] for a in anns)
-            labels.append(counts.most_common(1)[0][0])
+            raise ValueError(
+                "Found images without annotations; run filter_dataset before splitting"
+            )
+        counts = Counter(a["category_id"] for a in anns)
+        labels.append(counts.most_common(1)[0][0])
 
     indices = list(range(len(images)))
     test_frac = 1.0 - train_frac - val_frac
 
     def _split(X, y, test_size):
-        try:
+        n = len(y)
+        class_counts = Counter(y)
+        n_classes = len(class_counts)
+        if isinstance(test_size, float):
+            n_test = max(1, int(math.ceil(n * test_size)))
+        else:
+            n_test = test_size
+        n_train = n - n_test
+        stratification_feasible = (
+            n_classes > 0
+            and min(class_counts.values()) >= 2
+            and n_test >= n_classes
+            and n_train >= n_classes
+        )
+        if stratification_feasible:
             sss = StratifiedShuffleSplit(n_splits=1, test_size=test_size, random_state=seed)
             return next(sss.split(X, y))
-        except ValueError as exc:
-            msg = str(exc)
-            if (
-                "The least populated class" in msg
-                or "test_size=" in msg
-                or "train_size=" in msg
-                or "should be greater or equal to the number of classes" in msg
-                or "resulting train set will be empty" in msg
-            ):
-                warnings.warn(
-                    f"Falling back to non-stratified split because stratification is not possible: {exc}",
-                    UserWarning,
-                    stacklevel=2,
-                )
-                ss = ShuffleSplit(n_splits=1, test_size=test_size, random_state=seed)
-                return next(ss.split(X))
-            raise
+        warnings.warn(
+            "Falling back to non-stratified split because stratification is not possible.",
+            UserWarning,
+            stacklevel=2,
+        )
+        ss = ShuffleSplit(n_splits=1, test_size=test_size, random_state=seed)
+        return next(ss.split(X))
 
     # First split off test
     train_val_idx, test_idx = _split(indices, labels, test_frac)
