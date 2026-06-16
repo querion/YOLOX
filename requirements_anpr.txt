@@ -13,3 +13,6 @@ onnxruntime>=1.15.0
 # Pin opencv-python to a NumPy-1.x-compatible release
 # (overrides unpinned opencv_python in requirements.txt)
 opencv-python==4.8.1.78
+
+# Stratified train/val/test splitting for dataset preparation
+scikit-learn>=1.3.0
