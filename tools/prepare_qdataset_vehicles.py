@@ -147,7 +147,12 @@ def dominant_class_split(images, annotations, train_frac=0.8, val_frac=0.1, seed
 
 
 def load_and_transform(json_path, image_root, source_to_target):
-    """Load a source COCO dataset, remap categories, filter images."""
+    """Load a source COCO dataset, remap categories, filter images.
+
+    Returns image dicts with ``file_name`` resolved to an absolute path under
+    ``image_root``.
+    """
+    image_root = Path(image_root)
     with open(json_path, "r", encoding="utf-8") as f:
         data = json.load(f)
 
@@ -159,6 +164,10 @@ def load_and_transform(json_path, image_root, source_to_target):
         TARGET_CATEGORIES,
     )
     images, annotations = filter_dataset(data["images"], remapped)
+    images = [
+        {**img, "file_name": str(image_root / img["file_name"])}
+        for img in images
+    ]
     return images, annotations
 
 
@@ -175,31 +184,57 @@ def renumber(images, annotations):
 
 
 def build_split_dataset(output_dir, split_name, images, annotations, categories, src_image_root=None, use_symlink=False):
-    """Write one split: copy images and write COCO JSON."""
+    """Write one split: copy images and write COCO JSON.
+
+    Images that cannot be found on disk are dropped from the output JSON along
+    with their annotations. If symlink creation fails, falls back to copying.
+    """
     split_dir = Path(output_dir) / split_name
     image_dir = split_dir / "images"
     image_dir.mkdir(parents=True, exist_ok=True)
 
+    src_root = Path(src_image_root) if src_image_root is not None else None
+    kept_images = []
+    kept_image_ids = set()
+    missing_count = 0
+
     for img in images:
         src_path = Path(img["file_name"])
-        if src_image_root is not None:
-            src_path = Path(src_image_root) / src_path
+        if src_root is not None:
+            src_path = src_root / src_path
         dst_path = image_dir / src_path.name
         if not src_path.exists():
             warnings.warn(f"Missing image, skipping: {src_path}", UserWarning, stacklevel=2)
+            missing_count += 1
             continue
         if use_symlink:
-            dst_path.symlink_to(src_path)
+            try:
+                dst_path.symlink_to(src_path)
+            except OSError as exc:
+                warnings.warn(
+                    f"Symlink failed ({exc}); falling back to copy for {src_path.name}",
+                    UserWarning,
+                    stacklevel=2,
+                )
+                shutil.copy2(src_path, dst_path)
         else:
-            shutil.copy2(str(src_path), str(dst_path))
-        img["file_name"] = f"images/{src_path.name}"
+            shutil.copy2(src_path, dst_path)
 
+        new_img = img.copy()
+        new_img["file_name"] = f"images/{src_path.name}"
+        kept_images.append(new_img)
+        kept_image_ids.add(img["id"])
+
+    if missing_count:
+        print(f"  {split_name}: skipped {missing_count} missing image(s)")
+
+    output_annotations = [ann for ann in annotations if ann["image_id"] in kept_image_ids]
     output = {
         "info": {"description": f"Qdataset_vehicles {split_name} split", "version": "1.0"},
         "licenses": [{"id": 1, "name": "Unknown", "url": ""}],
         "categories": categories,
-        "images": images,
-        "annotations": annotations,
+        "images": kept_images,
+        "annotations": output_annotations,
     }
     json_path = split_dir / f"instances_{split_name}.json"
     with open(json_path, "w", encoding="utf-8") as f:
@@ -219,15 +254,19 @@ def main():
 
     noi_json = Path(args.noi)
     detrac_json = Path(args.detrac)
-    noi_root = noi_json.parent
-    detrac_root = detrac_json.parent
 
-    noi_images, noi_anns = load_and_transform(noi_json, noi_root, NOI_MAPPING)
-    for img in noi_images:
-        img["file_name"] = str(noi_root / img["file_name"])
-    detrac_images, detrac_anns = load_and_transform(detrac_json, detrac_root, DETRAC_MAPPING)
+    noi_images, noi_anns = load_and_transform(noi_json, noi_json.parent, NOI_MAPPING)
+    detrac_images, detrac_anns = load_and_transform(detrac_json, detrac_json.parent, DETRAC_MAPPING)
+
+    # Avoid ID collisions between the two source datasets before global renumbering.
+    if noi_images:
+        id_offset = max(img["id"] for img in noi_images)
+    else:
+        id_offset = 0
     for img in detrac_images:
-        img["file_name"] = str(detrac_root / img["file_name"])
+        img["id"] += id_offset
+    for ann in detrac_anns:
+        ann["image_id"] += id_offset
 
     all_images = noi_images + detrac_images
     all_annotations = noi_anns + detrac_anns
