@@ -171,6 +171,48 @@ def load_and_transform(json_path, image_root, source_to_target):
     return images, annotations
 
 
+def load_source(path, source_to_target):
+    """Load one or more COCO JSONs from a file or directory.
+
+    If ``path`` is a directory, all ``_annotations.coco.json`` files found
+    recursively are loaded and merged. Image and annotation IDs are offset so
+    that the returned lists contain globally unique IDs within this source.
+    Image paths are resolved relative to each JSON file's parent directory.
+    """
+    path = Path(path)
+    if path.is_file():
+        json_paths = [path]
+    elif path.is_dir():
+        json_paths = sorted(path.rglob("_annotations.coco.json"))
+        if not json_paths:
+            raise FileNotFoundError(
+                f"No '_annotations.coco.json' files found under directory: {path}"
+            )
+    else:
+        raise FileNotFoundError(f"Path does not exist: {path}")
+
+    all_images = []
+    all_annotations = []
+    for json_path in json_paths:
+        images, annotations = load_and_transform(
+            json_path, json_path.parent, source_to_target
+        )
+        if all_images:
+            img_id_offset = max(img["id"] for img in all_images) + 1
+            ann_id_offset = max(ann["id"] for ann in all_annotations) + 1
+        else:
+            img_id_offset = 0
+            ann_id_offset = 0
+        for img in images:
+            img["id"] += img_id_offset
+        for ann in annotations:
+            ann["id"] += ann_id_offset
+            ann["image_id"] += img_id_offset
+        all_images.extend(images)
+        all_annotations.extend(annotations)
+    return all_images, all_annotations
+
+
 def renumber(images, annotations):
     """Renumber image and annotation IDs sequentially starting at 1.
 
@@ -278,12 +320,12 @@ def main():
     noi_json = Path(args.noi)
     detrac_json = Path(args.detrac)
 
-    noi_images, noi_anns = load_and_transform(noi_json, noi_json.parent, NOI_MAPPING)
-    detrac_images, detrac_anns = load_and_transform(detrac_json, detrac_json.parent, DETRAC_MAPPING)
+    noi_images, noi_anns = load_source(args.noi, NOI_MAPPING)
+    detrac_images, detrac_anns = load_source(args.detrac, DETRAC_MAPPING)
 
     # Avoid ID collisions between the two source datasets before global renumbering.
     if noi_images:
-        id_offset = max(img["id"] for img in noi_images)
+        id_offset = max(img["id"] for img in noi_images) + 1
     else:
         id_offset = 0
     for img in detrac_images:
@@ -325,8 +367,14 @@ def main():
 
     for name, ids in splits.items():
         imgs, anns = select(ids)
-        build_split_dataset(args.output, name, imgs, anns, categories, use_symlink=args.symlink)
-        print(f"Wrote {name}: {len(imgs)} images, {len(anns)} annotations")
+        json_path = build_split_dataset(
+            args.output, name, imgs, anns, categories, use_symlink=args.symlink
+        )
+        written = json.loads(json_path.read_text(encoding="utf-8"))
+        print(
+            f"Wrote {name}: {len(written['images'])} images, "
+            f"{len(written['annotations'])} annotations"
+        )
 
 
 if __name__ == "__main__":

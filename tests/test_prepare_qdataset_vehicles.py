@@ -11,6 +11,7 @@ from tools.prepare_qdataset_vehicles import (
     filter_dataset,
     dominant_class_split,
     load_and_transform,
+    load_source,
     build_split_dataset,
     renumber,
     main,
@@ -513,6 +514,94 @@ def test_main_integration_symlink(tmp_path, monkeypatch):
             if not output_image.is_symlink():
                 assert any("symlink" in str(warning.message) for warning in recorded)
     assert total_images == 4
+
+
+def test_load_source_merges_zero_based_jsons(tmp_path):
+    """Roboflow COCO exports often start image IDs at 0; merging must not collide."""
+    mapping = {"car": "car"}
+
+    source_dir = tmp_path / "source"
+    source_dir.mkdir()
+
+    first_dir = source_dir / "first"
+    first_dir.mkdir()
+    (first_dir / "a.jpg").write_text("a")
+    first_coco = {
+        "categories": [{"id": 0, "name": "car"}],
+        "images": [{"id": 0, "file_name": "a.jpg", "height": 10, "width": 10}],
+        "annotations": [{"id": 0, "image_id": 0, "category_id": 0, "bbox": [0, 0, 1, 1], "area": 1, "iscrowd": 0}],
+    }
+    (first_dir / "_annotations.coco.json").write_text(json.dumps(first_coco))
+
+    second_dir = source_dir / "second"
+    second_dir.mkdir()
+    (second_dir / "b.jpg").write_text("b")
+    second_coco = {
+        "categories": [{"id": 0, "name": "car"}],
+        "images": [{"id": 0, "file_name": "b.jpg", "height": 10, "width": 10}],
+        "annotations": [{"id": 0, "image_id": 0, "category_id": 0, "bbox": [0, 0, 1, 1], "area": 1, "iscrowd": 0}],
+    }
+    (second_dir / "_annotations.coco.json").write_text(json.dumps(second_coco))
+
+    images, annotations = load_source(source_dir, mapping)
+    assert len(images) == 2
+    assert len({img["id"] for img in images}) == 2
+    assert {img["id"] for img in images} == {0, 1}
+    assert len(annotations) == 2
+    assert len({ann["id"] for ann in annotations}) == 2
+    assert {ann["image_id"] for ann in annotations} == {0, 1}
+
+
+def test_main_zero_based_source_ids_no_duplicates(tmp_path, monkeypatch):
+    """Cross-source offset must handle zero-based IDs without collisions."""
+    noi_dir = tmp_path / "noi"
+    noi_dir.mkdir()
+    noi_images = []
+    noi_anns = []
+    for i in range(5):
+        (noi_dir / f"noi{i}.jpg").write_text("a")
+        noi_images.append({"id": i, "file_name": f"noi{i}.jpg", "height": 10, "width": 10})
+        noi_anns.append({"id": i, "image_id": i, "category_id": 0, "bbox": [0, 0, 1, 1], "area": 1, "iscrowd": 0})
+    noi_coco = {"categories": [{"id": 0, "name": "car"}], "images": noi_images, "annotations": noi_anns}
+    (noi_dir / "_annotations.coco.json").write_text(json.dumps(noi_coco))
+
+    detrac_dir = tmp_path / "detrac"
+    detrac_dir.mkdir()
+    detrac_images = []
+    detrac_anns = []
+    for i in range(5):
+        (detrac_dir / f"detrac{i}.jpg").write_text("b")
+        detrac_images.append({"id": i, "file_name": f"detrac{i}.jpg", "height": 10, "width": 10})
+        detrac_anns.append({"id": i, "image_id": i, "category_id": 0, "bbox": [0, 0, 1, 1], "area": 1, "iscrowd": 0})
+    detrac_coco = {"categories": [{"id": 0, "name": "car"}], "images": detrac_images, "annotations": detrac_anns}
+    (detrac_dir / "_annotations.coco.json").write_text(json.dumps(detrac_coco))
+
+    output_dir = tmp_path / "output"
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "prepare_qdataset_vehicles",
+            "--noi",
+            str(noi_dir),
+            "--detrac",
+            str(detrac_dir),
+            "--output",
+            str(output_dir),
+            "--seed",
+            "42",
+        ],
+    )
+    main()
+
+    total_images = 0
+    for split in ("train", "val", "test"):
+        ann_path = output_dir / split / f"instances_{split}.json"
+        data = json.loads(ann_path.read_text())
+        ids = [img["id"] for img in data["images"]]
+        assert len(ids) == len(set(ids)), f"duplicate image IDs in {split}"
+        total_images += len(ids)
+    assert total_images == 10
 
 
 def test_main_dry_run_does_not_create_files(tmp_path, monkeypatch):
