@@ -1,23 +1,20 @@
 import json
+import pytest
 import re
 import sys
 import warnings
 from collections import Counter
 from pathlib import Path
-
-import pytest
-
 from tools.prepare_qdataset_vehicles import (
-    remap_categories,
-    filter_dataset,
+    build_split_dataset,
     dominant_class_split,
+    filter_dataset,
     load_and_transform,
     load_source,
-    build_split_dataset,
-    renumber,
     main,
+    remap_categories,
+    renumber
 )
-
 
 NOI_CATEGORIES = [
     {"id": 0, "name": "car"},
@@ -91,21 +88,27 @@ def test_remap_categories_noi():
     mapping = {"car": "car", "car_ahead": "car", "bus": "bus", "truck": "truck"}
     source_id_to_name = {c["id"]: c["name"] for c in NOI_CATEGORIES}
     name_to_target = {"car": 0, "bus": 1, "truck": 2, "van": 3}
-    remapped = remap_categories(NOI_ANNOTATIONS, source_id_to_name, mapping, name_to_target)
+    remapped, skip_counts = remap_categories(NOI_ANNOTATIONS, source_id_to_name, mapping, name_to_target)
     assert len(remapped) == 2
     assert remapped[0]["category_id"] == 0
     assert remapped[1]["category_id"] == 0
+    assert skip_counts == {
+        "unknown_source_category": 0,
+        "unmapped_source_class": 1,
+        "unknown_target_class": 0,
+    }
 
 
 def test_filter_dataset_drops_empty_images():
     mapping = {"car": "car", "car_ahead": "car", "bus": "bus", "truck": "truck"}
     source_id_to_name = {c["id"]: c["name"] for c in NOI_CATEGORIES}
     name_to_target = {"car": 0, "bus": 1, "truck": 2, "van": 3}
-    remapped = remap_categories(NOI_ANNOTATIONS, source_id_to_name, mapping, name_to_target)
+    remapped, skip_counts = remap_categories(NOI_ANNOTATIONS, source_id_to_name, mapping, name_to_target)
     images, annotations = filter_dataset(NOI_IMAGES, remapped)
     assert len(images) == 1
     assert images[0]["id"] == 1
     assert len(annotations) == 2
+    assert skip_counts["unmapped_source_class"] == 1
 
 
 def test_dominant_class_split():
@@ -243,12 +246,17 @@ def test_load_and_transform(tmp_path):
     json_path.write_text(json.dumps(coco))
 
     mapping = {"car": "car", "bus": "bus"}
-    images, annotations = load_and_transform(json_path, source_dir, mapping)
+    images, annotations, skip_counts = load_and_transform(json_path, source_dir, mapping)
     assert len(images) == 1
     assert Path(images[0]["file_name"]) == source_dir / "img1.jpg"
     assert Path(images[0]["file_name"]).is_absolute()
     assert len(annotations) == 1
     assert annotations[0]["category_id"] == 0
+    assert skip_counts == {
+        "unknown_source_category": 1,
+        "unmapped_source_class": 0,
+        "unknown_target_class": 0,
+    }
 
 
 def test_renumber():
@@ -664,6 +672,27 @@ def test_main_dry_run_does_not_create_files(tmp_path, monkeypatch):
     )
     main()
     assert not output_dir.exists()
+
+
+def test_main_help(monkeypatch, capsys):
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "prepare_qdataset_vehicles",
+            "--help",
+        ],
+    )
+    with pytest.raises(SystemExit) as exc_info:
+        main()
+    assert exc_info.value.code == 0
+    captured = capsys.readouterr()
+    assert "--noi" in captured.out
+    assert "--detrac" in captured.out
+    assert "--output" in captured.out
+    assert "--seed" in captured.out
+    assert "--dry-run" in captured.out
+    assert "--symlink" in captured.out
 
 
 @pytest.mark.slow

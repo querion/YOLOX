@@ -9,9 +9,7 @@ import shutil
 import warnings
 from collections import Counter
 from pathlib import Path
-
 from sklearn.model_selection import ShuffleSplit, StratifiedShuffleSplit
-
 
 TARGET_CATEGORIES = {
     "car": 0,
@@ -36,37 +34,35 @@ DETRAC_MAPPING = {
 
 
 def remap_categories(annotations, source_id_to_name, source_to_target, name_to_target_id):
-    """Remap source category IDs to target IDs according to mappings."""
+    """Remap source category IDs to target IDs according to mappings.
+
+    Returns:
+        tuple: (remapped_annotations, skip_counts) where ``skip_counts`` is a
+        dict mapping reason strings to the number of skipped annotations.
+    """
     remapped = []
+    skip_counts = {
+        "unknown_source_category": 0,
+        "unmapped_source_class": 0,
+        "unknown_target_class": 0,
+    }
     for ann in annotations:
         source_name = source_id_to_name.get(ann["category_id"])
         if source_name is None:
-            warnings.warn(
-                f"Unknown source category id {ann['category_id']}, skipping annotation {ann['id']}.",
-                UserWarning,
-                stacklevel=2,
-            )
+            skip_counts["unknown_source_category"] += 1
             continue
         target_name = source_to_target.get(source_name)
         if target_name is None:
-            warnings.warn(
-                f"No target mapping for source category '{source_name}', skipping annotation {ann['id']}.",
-                UserWarning,
-                stacklevel=2,
-            )
+            skip_counts["unmapped_source_class"] += 1
             continue
         target_id = name_to_target_id.get(target_name)
         if target_id is None:
-            warnings.warn(
-                f"Unknown target category '{target_name}', skipping annotation {ann['id']}.",
-                UserWarning,
-                stacklevel=2,
-            )
+            skip_counts["unknown_target_class"] += 1
             continue
         new_ann = ann.copy()
         new_ann["category_id"] = target_id
         remapped.append(new_ann)
-    return remapped
+    return remapped, skip_counts
 
 
 def filter_dataset(images, annotations):
@@ -101,8 +97,8 @@ def dominant_class_split(images, annotations, train_frac=0.8, val_frac=0.1, seed
                 "Found images without annotations; run filter_dataset before splitting"
             )
         counts = Counter(a["category_id"] for a in anns)
-        # Counter.most_common uses insertion order to break ties, so the class
-        # encountered first among equally frequent categories wins.
+        # Counter.most_common uses Python's stable sort to break ties, so the
+        # result is deterministic but not based on insertion order.
         labels.append(counts.most_common(1)[0][0])
 
     indices = list(range(len(images)))
@@ -159,7 +155,7 @@ def load_and_transform(json_path, image_root, source_to_target):
         data = json.load(f)
 
     source_id_to_name = {c["id"]: c["name"] for c in data["categories"]}
-    remapped = remap_categories(
+    remapped, skip_counts = remap_categories(
         data["annotations"],
         source_id_to_name,
         source_to_target,
@@ -170,10 +166,10 @@ def load_and_transform(json_path, image_root, source_to_target):
         {**img, "file_name": str(image_root / img["file_name"])}
         for img in images
     ]
-    return images, annotations
+    return images, annotations, skip_counts
 
 
-def load_source(path, source_to_target):
+def load_source(path, source_to_target, source_name=None):
     """Load one or more COCO JSONs from a file or directory.
 
     If ``path`` is a directory, all ``_annotations.coco.json`` files found
@@ -198,8 +194,13 @@ def load_source(path, source_to_target):
 
     all_images = []
     all_annotations = []
+    total_skip_counts = {
+        "unknown_source_category": 0,
+        "unmapped_source_class": 0,
+        "unknown_target_class": 0,
+    }
     for json_path in json_paths:
-        images, annotations = load_and_transform(
+        images, annotations, skip_counts = load_and_transform(
             json_path, json_path.parent, source_to_target
         )
         if all_images:
@@ -221,6 +222,17 @@ def load_source(path, source_to_target):
             copied_annotations.append(new_ann)
         all_images.extend(copied_images)
         all_annotations.extend(copied_annotations)
+        for key in total_skip_counts:
+            total_skip_counts[key] += skip_counts[key]
+
+    total_skipped = sum(total_skip_counts.values())
+    if total_skipped and source_name:
+        parts = ", ".join(
+            f"{key.replace('_', ' ')}: {count}"
+            for key, count in total_skip_counts.items()
+            if count
+        )
+        print(f"Source {source_name}: skipped {total_skipped} annotations ({parts})")
     return all_images, all_annotations
 
 
@@ -336,8 +348,8 @@ def main():
     parser.add_argument("--symlink", action="store_true", help="Symlink images instead of copy")
     args = parser.parse_args()
 
-    noi_images, noi_anns = load_source(args.noi, NOI_MAPPING)
-    detrac_images, detrac_anns = load_source(args.detrac, DETRAC_MAPPING)
+    noi_images, noi_anns = load_source(args.noi, NOI_MAPPING, source_name="NOI")
+    detrac_images, detrac_anns = load_source(args.detrac, DETRAC_MAPPING, source_name="DETRAC")
 
     # Avoid ID collisions between the two source datasets before global renumbering.
     if noi_images:

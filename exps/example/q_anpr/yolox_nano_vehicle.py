@@ -2,9 +2,8 @@
 # -*- coding:utf-8 -*-
 # Copyright (c) Megvii, Inc. and its affiliates.
 
-from pathlib import Path
-
 from exps.default.yolox_nano import Exp as NanoExp
+from pathlib import Path
 
 
 class Exp(NanoExp):
