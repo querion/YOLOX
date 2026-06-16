@@ -2,6 +2,8 @@
 # -*- coding:utf-8 -*-
 """Prepare Qdataset_vehicles from NOI and DETRAC COCO sources."""
 
+from pycocotools.coco import COCO
+
 import argparse
 import json
 import math
@@ -258,6 +260,45 @@ def renumber(images, annotations):
     return new_images, new_annotations
 
 
+def validate_split(json_path):
+    """Load a split with pycocotools and verify categories and image files.
+
+    Returns:
+        tuple: (num_images, num_annotations).
+    """
+    json_path = Path(json_path)
+    coco = COCO(str(json_path))
+
+    expected_categories = {v: k for k, v in TARGET_CATEGORIES.items()}
+    actual_ids = set(coco.cats.keys())
+    expected_ids = set(expected_categories.keys())
+    if actual_ids != expected_ids:
+        raise ValueError(
+            f"Category IDs in {json_path.name} do not match target categories: "
+            f"expected {expected_ids}, got {actual_ids}"
+        )
+    for cat_id, cat in coco.cats.items():
+        expected_name = expected_categories[cat_id]
+        if cat["name"] != expected_name:
+            raise ValueError(
+                f"Category name mismatch in {json_path.name}: "
+                f"expected '{expected_name}' for id {cat_id}, got '{cat['name']}'"
+            )
+
+    missing = []
+    for img_id in coco.getImgIds():
+        img = coco.loadImgs(img_id)[0]
+        if not (json_path.parent / img["file_name"]).exists():
+            missing.append(img["file_name"])
+    if missing:
+        raise FileNotFoundError(
+            f"Missing images in {json_path.name}: {missing[:5]}"
+            + (" ..." if len(missing) > 5 else "")
+        )
+
+    return len(coco.imgs), len(coco.anns)
+
+
 def build_split_dataset(output_dir, split_name, images, annotations, categories, use_symlink=False):
     """Write one split: copy images and write COCO JSON.
 
@@ -269,7 +310,10 @@ def build_split_dataset(output_dir, split_name, images, annotations, categories,
     split_dir = Path(output_dir) / split_name
     image_dir = split_dir / "images"
     if image_dir.exists():
-        shutil.rmtree(image_dir)
+        if image_dir.is_symlink():
+            image_dir.unlink()
+        else:
+            shutil.rmtree(image_dir)
     image_dir.mkdir(parents=True, exist_ok=True)
 
     kept_images = []
@@ -398,6 +442,7 @@ def main():
         json_path, num_images, num_annotations = build_split_dataset(
             args.output, name, imgs, anns, categories, use_symlink=args.symlink
         )
+        val_images, val_annotations = validate_split(json_path)
         counts = Counter(ann["category_id"] for ann in anns)
         count_str = ", ".join(
             f"{cat_name}: {counts.get(cat_id, 0)}"
@@ -408,6 +453,10 @@ def main():
             f"{num_annotations} annotations"
         )
         print(f"  {count_str}")
+        print(
+            f"  Validated {json_path.name}: {val_images} images, "
+            f"{val_annotations} annotations"
+        )
 
 
 if __name__ == "__main__":

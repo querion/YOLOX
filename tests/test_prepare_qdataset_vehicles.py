@@ -13,7 +13,8 @@ from tools.prepare_qdataset_vehicles import (
     load_source,
     main,
     remap_categories,
-    renumber
+    renumber,
+    validate_split
 )
 
 NOI_CATEGORIES = [
@@ -414,6 +415,35 @@ def test_build_split_dataset_deduplicates_basenames(tmp_path):
     assert file_names == {"images/img1.jpg", "images/img1_1.jpg"}
     assert (output_dir / "train" / "images" / "img1.jpg").exists()
     assert (output_dir / "train" / "images" / "img1_1.jpg").exists()
+
+
+def test_validate_split(tmp_path):
+    categories = [
+        {"id": 0, "name": "car"},
+        {"id": 1, "name": "bus"},
+        {"id": 2, "name": "truck"},
+        {"id": 3, "name": "van"},
+    ]
+
+    src_dir = tmp_path / "src"
+    src_dir.mkdir()
+    (src_dir / "img1.jpg").write_text("fake")
+
+    images = [
+        {"id": 1, "file_name": str(src_dir / "img1.jpg"), "height": 10, "width": 10}
+    ]
+    annotations = [
+        {"id": 1, "image_id": 1, "category_id": 0, "bbox": [0, 0, 1, 1], "area": 1, "iscrowd": 0}
+    ]
+
+    output_dir = tmp_path / "out"
+    json_path, _, _ = build_split_dataset(
+        output_dir, "train", images, annotations, categories
+    )
+
+    num_images, num_annotations = validate_split(json_path)
+    assert num_images == 1
+    assert num_annotations == 1
 
 
 def test_build_split_dataset_cleans_existing_image_dir(tmp_path):
