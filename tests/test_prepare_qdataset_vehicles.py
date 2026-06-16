@@ -1,4 +1,5 @@
 import json
+from collections import Counter
 from pathlib import Path
 
 import pytest
@@ -84,6 +85,16 @@ def test_dominant_class_split():
             assert abs(counts[c] / expected_total - global_counts[c] / 40) <= 0.15
 
 
+def test_dominant_class_split_unannotated_image():
+    images = [{"id": i} for i in range(1, 5)]
+    annotations = [{"image_id": i, "category_id": 0} for i in range(2, 5)]
+    with pytest.warns(UserWarning, match="Falling back to non-stratified"):
+        train, val, test = dominant_class_split(
+            images, annotations, train_frac=0.5, val_frac=0.25, seed=42
+        )
+    assert set(train + val + test) == set(range(1, 5))
+
+
 def test_dominant_class_split_multiple_annotations():
     images = [{"id": i} for i in range(1, 9)]
     annotations = [
@@ -109,7 +120,6 @@ def test_dominant_class_split_multiple_annotations():
 
     def dominant_label(img_id):
         img_anns = [a for a in annotations if a["image_id"] == img_id]
-        from collections import Counter
         counts = Counter(a["category_id"] for a in img_anns)
         return counts.most_common(1)[0][0]
 

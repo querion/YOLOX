@@ -61,7 +61,12 @@ def filter_dataset(images, annotations):
 
 
 def dominant_class_split(images, annotations, train_frac=0.8, val_frac=0.1, seed=42):
-    """Split images into train/val/test stratified by dominant category."""
+    """Split images into train/val/test stratified by dominant category.
+
+    Stratification is best-effort. If a requested split is too small to contain
+    at least one example of every class, the split falls back to a non-stratified
+    ``ShuffleSplit`` and emits a ``UserWarning``.
+    """
     if train_frac <= 0 or val_frac <= 0:
         raise ValueError("train_frac and val_frac must be positive")
     if train_frac + val_frac >= 1.0:
@@ -89,16 +94,23 @@ def dominant_class_split(images, annotations, train_frac=0.8, val_frac=0.1, seed
         try:
             sss = StratifiedShuffleSplit(n_splits=1, test_size=test_size, random_state=seed)
             return next(sss.split(X, y))
-        except ValueError:
-            # Fallback: stratification is impossible when a requested split is
-            # too small to contain at least one example of every class.
-            warnings.warn(
-                f"Stratified split not possible for test_size={test_size}; "
-                "falling back to non-stratified ShuffleSplit",
-                stacklevel=2,
-            )
-            ss = ShuffleSplit(n_splits=1, test_size=test_size, random_state=seed)
-            return next(ss.split(X))
+        except ValueError as exc:
+            msg = str(exc)
+            if (
+                "The least populated class" in msg
+                or "test_size=" in msg
+                or "train_size=" in msg
+                or "should be greater or equal to the number of classes" in msg
+                or "resulting train set will be empty" in msg
+            ):
+                warnings.warn(
+                    f"Falling back to non-stratified split because stratification is not possible: {exc}",
+                    UserWarning,
+                    stacklevel=2,
+                )
+                ss = ShuffleSplit(n_splits=1, test_size=test_size, random_state=seed)
+                return next(ss.split(X))
+            raise
 
     # First split off test
     train_val_idx, test_idx = _split(indices, labels, test_frac)
