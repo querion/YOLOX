@@ -180,6 +180,9 @@ def load_source(path, source_to_target):
     recursively are loaded and merged. Image and annotation IDs are offset so
     that the returned lists contain globally unique IDs within this source.
     Image paths are resolved relative to each JSON file's parent directory.
+
+    Returns fresh dicts without mutating the dicts produced by
+    ``load_and_transform``.
     """
     path = Path(path)
     if path.is_file():
@@ -205,13 +208,19 @@ def load_source(path, source_to_target):
         else:
             img_id_offset = 0
             ann_id_offset = 0
+        copied_images = []
         for img in images:
-            img["id"] += img_id_offset
+            new_img = {**img}
+            new_img["id"] += img_id_offset
+            copied_images.append(new_img)
+        copied_annotations = []
         for ann in annotations:
-            ann["id"] += ann_id_offset
-            ann["image_id"] += img_id_offset
-        all_images.extend(images)
-        all_annotations.extend(annotations)
+            new_ann = {**ann}
+            new_ann["id"] += ann_id_offset
+            new_ann["image_id"] += img_id_offset
+            copied_annotations.append(new_ann)
+        all_images.extend(copied_images)
+        all_annotations.extend(copied_annotations)
     return all_images, all_annotations
 
 
@@ -306,7 +315,7 @@ def build_split_dataset(output_dir, split_name, images, annotations, categories,
     json_path = split_dir / f"instances_{split_name}.json"
     with open(json_path, "w", encoding="utf-8") as f:
         json.dump(output, f, indent=2)
-    return json_path
+    return json_path, len(kept_images), len(output_annotations)
 
 
 def main():
@@ -374,18 +383,17 @@ def main():
 
     for name, ids in splits.items():
         imgs, anns = select(ids)
-        json_path = build_split_dataset(
+        json_path, num_images, num_annotations = build_split_dataset(
             args.output, name, imgs, anns, categories, use_symlink=args.symlink
         )
-        written = json.loads(json_path.read_text(encoding="utf-8"))
-        counts = Counter(ann["category_id"] for ann in written["annotations"])
+        counts = Counter(ann["category_id"] for ann in anns)
         count_str = ", ".join(
             f"{cat_name}: {counts.get(cat_id, 0)}"
             for cat_name, cat_id in TARGET_CATEGORIES.items()
         )
         print(
-            f"Wrote {name}: {len(written['images'])} images, "
-            f"{len(written['annotations'])} annotations"
+            f"Wrote {name}: {num_images} images, "
+            f"{num_annotations} annotations"
         )
         print(f"  {count_str}")
 
