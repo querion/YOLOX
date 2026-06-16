@@ -172,41 +172,64 @@ def load_and_transform(json_path, image_root, source_to_target):
 
 
 def renumber(images, annotations):
-    """Renumber image and annotation IDs sequentially starting at 1."""
+    """Renumber image and annotation IDs sequentially starting at 1.
+
+    Returns new lists of dicts without mutating the inputs.
+    """
     old_to_new_image_id = {img["id"]: i + 1 for i, img in enumerate(images)}
-    for img in images:
-        img["id"] = old_to_new_image_id[img["id"]]
 
+    new_images = []
+    for i, img in enumerate(images):
+        new_img = img.copy()
+        new_img["id"] = old_to_new_image_id[img["id"]]
+        new_images.append(new_img)
+
+    new_annotations = []
     for i, ann in enumerate(annotations):
-        ann["id"] = i + 1
-        ann["image_id"] = old_to_new_image_id[ann["image_id"]]
-    return images, annotations
+        new_ann = ann.copy()
+        new_ann["id"] = i + 1
+        new_ann["image_id"] = old_to_new_image_id[ann["image_id"]]
+        new_annotations.append(new_ann)
+    return new_images, new_annotations
 
 
-def build_split_dataset(output_dir, split_name, images, annotations, categories, src_image_root=None, use_symlink=False):
+def build_split_dataset(output_dir, split_name, images, annotations, categories, use_symlink=False):
     """Write one split: copy images and write COCO JSON.
 
     Images that cannot be found on disk are dropped from the output JSON along
-    with their annotations. If symlink creation fails, falls back to copying.
+    with their annotations. Output image basenames are deduplicated so that
+    overlapping source basenames do not silently overwrite each other. If
+    symlink creation fails, falls back to copying.
     """
     split_dir = Path(output_dir) / split_name
     image_dir = split_dir / "images"
+    if image_dir.exists():
+        shutil.rmtree(image_dir)
     image_dir.mkdir(parents=True, exist_ok=True)
 
-    src_root = Path(src_image_root) if src_image_root is not None else None
     kept_images = []
     kept_image_ids = set()
     missing_count = 0
+    used_basenames = set()
 
     for img in images:
         src_path = Path(img["file_name"])
-        if src_root is not None:
-            src_path = src_root / src_path
-        dst_path = image_dir / src_path.name
         if not src_path.exists():
             warnings.warn(f"Missing image, skipping: {src_path}", UserWarning, stacklevel=2)
             missing_count += 1
             continue
+
+        basename = src_path.name
+        unique_basename = basename
+        counter = 1
+        while unique_basename in used_basenames:
+            stem = Path(basename).stem
+            suffix = Path(basename).suffix
+            unique_basename = f"{stem}_{counter}{suffix}"
+            counter += 1
+        used_basenames.add(unique_basename)
+        dst_path = image_dir / unique_basename
+
         if use_symlink:
             try:
                 dst_path.symlink_to(src_path)
@@ -221,7 +244,7 @@ def build_split_dataset(output_dir, split_name, images, annotations, categories,
             shutil.copy2(src_path, dst_path)
 
         new_img = img.copy()
-        new_img["file_name"] = f"images/{src_path.name}"
+        new_img["file_name"] = f"images/{unique_basename}"
         kept_images.append(new_img)
         kept_image_ids.add(img["id"])
 
@@ -291,7 +314,13 @@ def main():
         print("Dry run: would create the following splits:")
         for name, ids in splits.items():
             imgs, anns = select(ids)
+            counts = Counter(ann["category_id"] for ann in anns)
+            count_str = ", ".join(
+                f"{cat_name}: {counts.get(cat_id, 0)}"
+                for cat_name, cat_id in TARGET_CATEGORIES.items()
+            )
             print(f"  {name}: {len(imgs)} images, {len(anns)} annotations")
+            print(f"    {count_str}")
         return
 
     for name, ids in splits.items():

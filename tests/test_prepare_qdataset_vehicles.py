@@ -1,5 +1,6 @@
 import json
 import sys
+import warnings
 from collections import Counter
 from pathlib import Path
 
@@ -201,33 +202,36 @@ def test_load_and_transform(tmp_path):
 
 
 def test_renumber():
-    images = [
+    original_images = [
         {"id": 10, "file_name": "a.jpg"},
         {"id": 5, "file_name": "b.jpg"},
     ]
-    annotations = [
+    original_annotations = [
         {"id": 100, "image_id": 10, "category_id": 0},
         {"id": 200, "image_id": 5, "category_id": 1},
         {"id": 300, "image_id": 10, "category_id": 0},
     ]
-    images, annotations = renumber(images, annotations)
+    images, annotations = renumber(original_images, original_annotations)
     assert [img["id"] for img in images] == [1, 2]
     assert images[0]["file_name"] == "a.jpg"
     assert [ann["id"] for ann in annotations] == [1, 2, 3]
     assert [ann["image_id"] for ann in annotations] == [1, 2, 1]
+    assert [img["id"] for img in original_images] == [10, 5]
+    assert [ann["id"] for ann in original_annotations] == [100, 200, 300]
 
 
 def test_build_split_dataset(tmp_path):
     categories = [{"id": 0, "name": "car"}]
-    images = [{"id": 1, "file_name": "img1.jpg", "height": 10, "width": 10}]
-    annotations = [{"id": 10, "image_id": 1, "category_id": 0, "bbox": [0, 0, 1, 1], "area": 1, "iscrowd": 0}]
 
     src_dir = tmp_path / "src"
     src_dir.mkdir()
     (src_dir / "img1.jpg").write_text("fake")
 
+    images = [{"id": 1, "file_name": str(src_dir / "img1.jpg"), "height": 10, "width": 10}]
+    annotations = [{"id": 10, "image_id": 1, "category_id": 0, "bbox": [0, 0, 1, 1], "area": 1, "iscrowd": 0}]
+
     output_dir = tmp_path / "out"
-    build_split_dataset(output_dir, "train", images, annotations, categories, src_dir)
+    build_split_dataset(output_dir, "train", images, annotations, categories)
 
     assert (output_dir / "train" / "images" / "img1.jpg").exists()
     ann_path = output_dir / "train" / "instances_train.json"
@@ -240,37 +244,39 @@ def test_build_split_dataset(tmp_path):
 
 def test_build_split_dataset_does_not_mutate_input(tmp_path):
     categories = [{"id": 0, "name": "car"}]
-    images = [{"id": 1, "file_name": "rel/img1.jpg", "height": 10, "width": 10}]
-    annotations = [{"id": 10, "image_id": 1, "category_id": 0, "bbox": [0, 0, 1, 1], "area": 1, "iscrowd": 0}]
 
     src_dir = tmp_path / "src"
     (src_dir / "rel").mkdir(parents=True)
     (src_dir / "rel" / "img1.jpg").write_text("fake")
 
+    images = [{"id": 1, "file_name": str(src_dir / "rel" / "img1.jpg"), "height": 10, "width": 10}]
+    annotations = [{"id": 10, "image_id": 1, "category_id": 0, "bbox": [0, 0, 1, 1], "area": 1, "iscrowd": 0}]
+
     original_file_name = images[0]["file_name"]
-    build_split_dataset(tmp_path / "out", "train", images, annotations, categories, src_dir)
+    build_split_dataset(tmp_path / "out", "train", images, annotations, categories)
     assert images[0]["file_name"] == original_file_name
 
 
 def test_build_split_dataset_missing_image_dropped(tmp_path):
     categories = [{"id": 0, "name": "car"}]
+
+    src_dir = tmp_path / "src"
+    src_dir.mkdir()
+    (src_dir / "present.jpg").write_text("fake")
+
     images = [
-        {"id": 1, "file_name": "present.jpg", "height": 10, "width": 10},
-        {"id": 2, "file_name": "missing.jpg", "height": 10, "width": 10},
+        {"id": 1, "file_name": str(src_dir / "present.jpg"), "height": 10, "width": 10},
+        {"id": 2, "file_name": str(src_dir / "missing.jpg"), "height": 10, "width": 10},
     ]
     annotations = [
         {"id": 10, "image_id": 1, "category_id": 0, "bbox": [0, 0, 1, 1], "area": 1, "iscrowd": 0},
         {"id": 11, "image_id": 2, "category_id": 0, "bbox": [0, 0, 1, 1], "area": 1, "iscrowd": 0},
     ]
 
-    src_dir = tmp_path / "src"
-    src_dir.mkdir()
-    (src_dir / "present.jpg").write_text("fake")
-
     output_dir = tmp_path / "out"
     with pytest.warns(UserWarning, match="Missing image"):
         json_path = build_split_dataset(
-            output_dir, "train", images, annotations, categories, src_dir
+            output_dir, "train", images, annotations, categories
         )
 
     data = json.loads(json_path.read_text())
@@ -283,12 +289,13 @@ def test_build_split_dataset_missing_image_dropped(tmp_path):
 
 def test_build_split_dataset_symlink_fallback_on_error(tmp_path, monkeypatch):
     categories = [{"id": 0, "name": "car"}]
-    images = [{"id": 1, "file_name": "img1.jpg", "height": 10, "width": 10}]
-    annotations = [{"id": 10, "image_id": 1, "category_id": 0, "bbox": [0, 0, 1, 1], "area": 1, "iscrowd": 0}]
 
     src_dir = tmp_path / "src"
     src_dir.mkdir()
     (src_dir / "img1.jpg").write_text("fake")
+
+    images = [{"id": 1, "file_name": str(src_dir / "img1.jpg"), "height": 10, "width": 10}]
+    annotations = [{"id": 10, "image_id": 1, "category_id": 0, "bbox": [0, 0, 1, 1], "area": 1, "iscrowd": 0}]
 
     def _raising_symlink_to(self, target):
         raise OSError("simulated symlink failure")
@@ -298,11 +305,60 @@ def test_build_split_dataset_symlink_fallback_on_error(tmp_path, monkeypatch):
     output_dir = tmp_path / "out"
     with pytest.warns(UserWarning, match="symlink"):
         json_path = build_split_dataset(
-            output_dir, "train", images, annotations, categories, src_dir, use_symlink=True
+            output_dir, "train", images, annotations, categories, use_symlink=True
         )
 
     data = json.loads(json_path.read_text())
     assert len(data["images"]) == 1
+    assert (output_dir / "train" / "images" / "img1.jpg").exists()
+
+
+def test_build_split_dataset_deduplicates_basenames(tmp_path):
+    categories = [{"id": 0, "name": "car"}]
+
+    src_dir = tmp_path / "src"
+    (src_dir / "a").mkdir(parents=True)
+    (src_dir / "b").mkdir(parents=True)
+    (src_dir / "a" / "img1.jpg").write_text("fake1")
+    (src_dir / "b" / "img1.jpg").write_text("fake2")
+
+    images = [
+        {"id": 1, "file_name": str(src_dir / "a" / "img1.jpg"), "height": 10, "width": 10},
+        {"id": 2, "file_name": str(src_dir / "b" / "img1.jpg"), "height": 10, "width": 10},
+    ]
+    annotations = [
+        {"id": 10, "image_id": 1, "category_id": 0, "bbox": [0, 0, 1, 1], "area": 1, "iscrowd": 0},
+        {"id": 11, "image_id": 2, "category_id": 0, "bbox": [0, 0, 1, 1], "area": 1, "iscrowd": 0},
+    ]
+
+    output_dir = tmp_path / "out"
+    json_path = build_split_dataset(output_dir, "train", images, annotations, categories)
+
+    data = json.loads(json_path.read_text())
+    assert len(data["images"]) == 2
+    file_names = {img["file_name"] for img in data["images"]}
+    assert file_names == {"images/img1.jpg", "images/img1_1.jpg"}
+    assert (output_dir / "train" / "images" / "img1.jpg").exists()
+    assert (output_dir / "train" / "images" / "img1_1.jpg").exists()
+
+
+def test_build_split_dataset_cleans_existing_image_dir(tmp_path):
+    categories = [{"id": 0, "name": "car"}]
+
+    src_dir = tmp_path / "src"
+    src_dir.mkdir()
+    (src_dir / "img1.jpg").write_text("fake")
+
+    images = [{"id": 1, "file_name": str(src_dir / "img1.jpg"), "height": 10, "width": 10}]
+    annotations = [{"id": 10, "image_id": 1, "category_id": 0, "bbox": [0, 0, 1, 1], "area": 1, "iscrowd": 0}]
+
+    output_dir = tmp_path / "out"
+    stale_image = output_dir / "train" / "images" / "stale.jpg"
+    stale_image.parent.mkdir(parents=True)
+    stale_image.write_text("stale")
+
+    build_split_dataset(output_dir, "train", images, annotations, categories)
+    assert not stale_image.exists()
     assert (output_dir / "train" / "images" / "img1.jpg").exists()
 
 
@@ -379,6 +435,84 @@ def test_main_integration(tmp_path, monkeypatch):
             assert (output_dir / split / img["file_name"]).exists()
     assert total_images == 4
     assert total_annotations == 4
+
+
+def test_main_integration_symlink(tmp_path, monkeypatch):
+    noi_dir = tmp_path / "noi"
+    noi_dir.mkdir()
+    for i in (1, 2):
+        (noi_dir / f"noi{i}.jpg").write_text("a")
+    noi_coco = {
+        "categories": [
+            {"id": 0, "name": "car"},
+            {"id": 1, "name": "bus"},
+        ],
+        "images": [
+            {"id": 1, "file_name": "noi/noi1.jpg", "height": 10, "width": 10},
+            {"id": 2, "file_name": "noi/noi2.jpg", "height": 10, "width": 10},
+        ],
+        "annotations": [
+            {"id": 1, "image_id": 1, "category_id": 0, "bbox": [0, 0, 1, 1], "area": 1, "iscrowd": 0},
+            {"id": 2, "image_id": 2, "category_id": 1, "bbox": [0, 0, 1, 1], "area": 1, "iscrowd": 0},
+        ],
+    }
+    noi_json = tmp_path / "noi.json"
+    noi_json.write_text(json.dumps(noi_coco))
+
+    detrac_dir = tmp_path / "detrac"
+    detrac_dir.mkdir()
+    for i in (1, 2):
+        (detrac_dir / f"detrac{i}.jpg").write_text("b")
+    detrac_coco = {
+        "categories": [
+            {"id": 0, "name": "car"},
+            {"id": 1, "name": "van"},
+        ],
+        "images": [
+            {"id": 1, "file_name": "detrac/detrac1.jpg", "height": 10, "width": 10},
+            {"id": 2, "file_name": "detrac/detrac2.jpg", "height": 10, "width": 10},
+        ],
+        "annotations": [
+            {"id": 10, "image_id": 1, "category_id": 0, "bbox": [0, 0, 1, 1], "area": 1, "iscrowd": 0},
+            {"id": 11, "image_id": 2, "category_id": 1, "bbox": [0, 0, 1, 1], "area": 1, "iscrowd": 0},
+        ],
+    }
+    detrac_json = tmp_path / "detrac.json"
+    detrac_json.write_text(json.dumps(detrac_coco))
+
+    output_dir = tmp_path / "output"
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "prepare_qdataset_vehicles",
+            "--noi",
+            str(noi_json),
+            "--detrac",
+            str(detrac_json),
+            "--output",
+            str(output_dir),
+            "--seed",
+            "42",
+            "--symlink",
+        ],
+    )
+    with warnings.catch_warnings(record=True) as recorded:
+        warnings.simplefilter("always")
+        main()
+
+    total_images = 0
+    for split in ("train", "val", "test"):
+        ann_path = output_dir / split / f"instances_{split}.json"
+        assert ann_path.exists()
+        data = json.loads(ann_path.read_text())
+        total_images += len(data["images"])
+        for img in data["images"]:
+            output_image = output_dir / split / img["file_name"]
+            assert output_image.exists()
+            if not output_image.is_symlink():
+                assert any("symlink" in str(warning.message) for warning in recorded)
+    assert total_images == 4
 
 
 def test_main_dry_run_does_not_create_files(tmp_path, monkeypatch):
