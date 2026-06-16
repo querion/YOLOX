@@ -15,7 +15,12 @@ class Exp(NanoExp):
         self.test_size = (640, 640)
         self.random_size = (15, 25)
         self.exp_name = Path(__file__).stem
-        self.data_dir = str(Path(__file__).resolve().parents[4] / "Q-ANPR" / "datasets" / "Qdataset_vehicles")
+        self.data_dir = str(
+            Path(__file__).resolve().parents[4]
+            / "Q-ANPR"
+            / "datasets"
+            / "Qdataset_vehicles"
+        )
         self.train_ann = "train/instances_train.json"
         self.val_ann = "val/instances_val.json"
         self.test_ann = "test/instances_test.json"

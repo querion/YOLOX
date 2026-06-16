@@ -101,6 +101,8 @@ def dominant_class_split(images, annotations, train_frac=0.8, val_frac=0.1, seed
                 "Found images without annotations; run filter_dataset before splitting"
             )
         counts = Counter(a["category_id"] for a in anns)
+        # Counter.most_common uses insertion order to break ties, so the class
+        # encountered first among equally frequent categories wins.
         labels.append(counts.most_common(1)[0][0])
 
     indices = list(range(len(images)))
@@ -376,10 +378,16 @@ def main():
             args.output, name, imgs, anns, categories, use_symlink=args.symlink
         )
         written = json.loads(json_path.read_text(encoding="utf-8"))
+        counts = Counter(ann["category_id"] for ann in written["annotations"])
+        count_str = ", ".join(
+            f"{cat_name}: {counts.get(cat_id, 0)}"
+            for cat_name, cat_id in TARGET_CATEGORIES.items()
+        )
         print(
             f"Wrote {name}: {len(written['images'])} images, "
             f"{len(written['annotations'])} annotations"
         )
+        print(f"  {count_str}")
 
 
 if __name__ == "__main__":

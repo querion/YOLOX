@@ -679,3 +679,36 @@ def test_main_dry_run_does_not_create_files(tmp_path, monkeypatch):
     )
     main()
     assert not output_dir.exists()
+
+
+@pytest.mark.slow
+def test_main_dry_run_real_sources(tmp_path, monkeypatch, capsys):
+    repo_root = Path(__file__).resolve().parents[1]
+    noi_path = repo_root / ".." / "Q-ANPR" / "datasets" / "YOLO26" / "Vehicles" / "N_O_1.v36i.coco"
+    detrac_path = repo_root / ".." / "Q-ANPR" / "datasets" / "YOLO26" / "Vehicles" / "UA-DETRAC-DATASET-10K.v2-2024-11-14-3-48pm.coco"
+
+    if not noi_path.exists() or not detrac_path.exists():
+        pytest.skip("Real NOI/DETRAC sources not available")
+
+    output_dir = tmp_path / "output"
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "prepare_qdataset_vehicles",
+            "--noi",
+            str(noi_path),
+            "--detrac",
+            str(detrac_path),
+            "--output",
+            str(output_dir),
+            "--dry-run",
+        ],
+    )
+    main()
+
+    captured = capsys.readouterr()
+    assert "Dry run: would create the following splits:" in captured.out
+    for name in ("train", "val", "test"):
+        assert f"{name}:" in captured.out
+    assert not output_dir.exists()
