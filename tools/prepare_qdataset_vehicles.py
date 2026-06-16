@@ -309,16 +309,21 @@ def build_split_dataset(output_dir, split_name, images, annotations, categories,
 
 def main():
     parser = argparse.ArgumentParser(description="Prepare Qdataset_vehicles")
-    parser.add_argument("--noi", required=True, help="Path to NOI COCO JSON")
-    parser.add_argument("--detrac", required=True, help="Path to DETRAC COCO JSON")
+    parser.add_argument(
+        "--noi",
+        required=True,
+        help="Path to NOI COCO JSON file or a Roboflow .coco directory with _annotations.coco.json files",
+    )
+    parser.add_argument(
+        "--detrac",
+        required=True,
+        help="Path to DETRAC COCO JSON file or a Roboflow .coco directory with _annotations.coco.json files",
+    )
     parser.add_argument("--output", required=True, help="Output dataset root")
     parser.add_argument("--seed", type=int, default=42, help="Random seed for split")
     parser.add_argument("--dry-run", action="store_true", help="Validate without writing")
     parser.add_argument("--symlink", action="store_true", help="Symlink images instead of copy")
     args = parser.parse_args()
-
-    noi_json = Path(args.noi)
-    detrac_json = Path(args.detrac)
 
     noi_images, noi_anns = load_source(args.noi, NOI_MAPPING)
     detrac_images, detrac_anns = load_source(args.detrac, DETRAC_MAPPING)

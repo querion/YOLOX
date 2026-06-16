@@ -595,13 +595,39 @@ def test_main_zero_based_source_ids_no_duplicates(tmp_path, monkeypatch):
     main()
 
     total_images = 0
+    all_annotation_ids = []
     for split in ("train", "val", "test"):
         ann_path = output_dir / split / f"instances_{split}.json"
         data = json.loads(ann_path.read_text())
         ids = [img["id"] for img in data["images"]]
         assert len(ids) == len(set(ids)), f"duplicate image IDs in {split}"
         total_images += len(ids)
+        all_annotation_ids.extend(ann["id"] for ann in data["annotations"])
+    assert len(all_annotation_ids) == len(set(all_annotation_ids)), "duplicate annotation IDs"
     assert total_images == 10
+
+
+def test_load_source_single_json_file(tmp_path):
+    """load_source must accept a single COCO JSON file path."""
+    mapping = {"car": "car"}
+
+    (tmp_path / "a.jpg").write_text("a")
+    coco = {
+        "categories": [{"id": 0, "name": "car"}],
+        "images": [{"id": 1, "file_name": "a.jpg", "height": 10, "width": 10}],
+        "annotations": [{"id": 1, "image_id": 1, "category_id": 0, "bbox": [0, 0, 1, 1], "area": 1, "iscrowd": 0}],
+    }
+    json_path = tmp_path / "input.json"
+    json_path.write_text(json.dumps(coco))
+
+    images, annotations = load_source(json_path, mapping)
+    assert len(images) == 1
+    assert images[0]["id"] == 1
+    assert Path(images[0]["file_name"]) == tmp_path / "a.jpg"
+    assert Path(images[0]["file_name"]).is_absolute()
+    assert len(annotations) == 1
+    assert annotations[0]["id"] == 1
+    assert annotations[0]["image_id"] == 1
 
 
 def test_main_dry_run_does_not_create_files(tmp_path, monkeypatch):
