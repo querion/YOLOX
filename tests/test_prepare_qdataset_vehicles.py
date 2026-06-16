@@ -1,7 +1,7 @@
 import json
 from pathlib import Path
 
-from tools.prepare_qdataset_vehicles import remap_categories, filter_dataset
+from tools.prepare_qdataset_vehicles import remap_categories, filter_dataset, dominant_class_split
 
 
 NOI_CATEGORIES = [
@@ -43,3 +43,26 @@ def test_filter_dataset_drops_empty_images():
     assert len(images) == 1
     assert images[0]["id"] == 1
     assert len(annotations) == 2
+
+
+def test_dominant_class_split():
+    images = [
+        {"id": 1},
+        {"id": 2},
+        {"id": 3},
+        {"id": 4},
+        {"id": 5},
+        {"id": 6},
+        {"id": 7},
+        {"id": 8},
+        {"id": 9},
+        {"id": 10},
+    ]
+    annotations = []
+    for img_id in range(1, 11):
+        annotations.append({"image_id": img_id, "category_id": img_id % 4})
+    train, val, test = dominant_class_split(images, annotations, seed=42)
+    assert len(train) == 8
+    assert len(val) == 1
+    assert len(test) == 1
+    assert set(train + val + test) == set(range(1, 11))
