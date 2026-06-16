@@ -8,6 +8,22 @@ This workspace trains and exports two YOLOX-Nano object detectors to ONNX for an
 
 Both models use **640×640** input resolution and single-class or COCO-standard outputs.
 
+## Dataset Preparation
+
+### Vehicle detector training dataset
+
+Build `Q-ANPR/datasets/Qdataset_vehicles` from NOI and DETRAC sources:
+
+```powershell
+$env:PYTHONPATH="C:\Users\Maxim\source\repos\querion\YOLOX"
+python tools/prepare_qdataset_vehicles.py `
+  --noi "Q-ANPR/datasets/YOLO26/Vehicles/N_O_1.v36i.coco" `
+  --detrac "Q-ANPR/datasets/YOLO26/Vehicles/UA-DETRAC-DATASET-10K.v2-2024-11-14-3-48pm.coco" `
+  --output "Q-ANPR/datasets/Qdataset_vehicles"
+```
+
+Use `--dry-run` to preview splits without copying images.
+
 ## Environment
 - Use the dedicated virtual environment at `YOLOX/venv_yolox/`.
 - Python version: **3.10**.
