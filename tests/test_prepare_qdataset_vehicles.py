@@ -1,6 +1,8 @@
 import json
 from pathlib import Path
 
+import pytest
+
 from tools.prepare_qdataset_vehicles import remap_categories, filter_dataset, dominant_class_split
 
 
@@ -47,22 +49,90 @@ def test_filter_dataset_drops_empty_images():
 
 def test_dominant_class_split():
     images = [
-        {"id": 1},
-        {"id": 2},
-        {"id": 3},
-        {"id": 4},
-        {"id": 5},
-        {"id": 6},
-        {"id": 7},
-        {"id": 8},
-        {"id": 9},
-        {"id": 10},
+        {"id": i}
+        for i in range(1, 41)
     ]
-    annotations = []
-    for img_id in range(1, 11):
-        annotations.append({"image_id": img_id, "category_id": img_id % 4})
-    train, val, test = dominant_class_split(images, annotations, seed=42)
-    assert len(train) == 8
-    assert len(val) == 1
+    annotations = [
+        {"image_id": img_id, "category_id": (img_id - 1) % 4}
+        for img_id in range(1, 41)
+    ]
+    train, val, test = dominant_class_split(
+        images, annotations, train_frac=0.7, val_frac=0.15, seed=42
+    )
+    assert set(train + val + test) == set(range(1, 41))
+    # Stratified splits preserve class balance with integer rounding; allow
+    # one-sample deviations from the nominal 28/6/6 split.
+    assert len(train) in (27, 28, 29)
+    assert len(val) in (5, 6, 7)
+    assert len(test) in (5, 6, 7)
+    assert len(train) + len(val) + len(test) == 40
+
+    def class_counts(ids):
+        labels = [(img_id - 1) % 4 for img_id in ids]
+        counts = {c: labels.count(c) for c in range(4)}
+        return counts
+
+    global_counts = {c: 10 for c in range(4)}
+    for split in (train, val, test):
+        expected_total = len(split)
+        counts = class_counts(split)
+        assert sum(counts.values()) == expected_total
+        # Stratification should preserve every class in each split.
+        assert all(counts[c] >= 1 for c in range(4))
+        # Proportions should be close to the global 25% per class.
+        for c in range(4):
+            assert abs(counts[c] / expected_total - global_counts[c] / 40) <= 0.15
+
+
+def test_dominant_class_split_multiple_annotations():
+    images = [{"id": i} for i in range(1, 9)]
+    annotations = [
+        # Image 1 has mixed annotations; dominant class is 1 (two vs one).
+        {"image_id": 1, "category_id": 0},
+        {"image_id": 1, "category_id": 1},
+        {"image_id": 1, "category_id": 1},
+        {"image_id": 2, "category_id": 0},
+        {"image_id": 3, "category_id": 0},
+        {"image_id": 4, "category_id": 1},
+        {"image_id": 5, "category_id": 1},
+        {"image_id": 6, "category_id": 1},
+        {"image_id": 7, "category_id": 1},
+        {"image_id": 8, "category_id": 1},
+    ]
+    train, val, test = dominant_class_split(
+        images, annotations, train_frac=0.625, val_frac=0.25, seed=42
+    )
+    assert len(train) == 5
+    assert len(val) == 2
     assert len(test) == 1
-    assert set(train + val + test) == set(range(1, 11))
+    assert set(train + val + test) == set(range(1, 9))
+
+    def dominant_label(img_id):
+        img_anns = [a for a in annotations if a["image_id"] == img_id]
+        from collections import Counter
+        counts = Counter(a["category_id"] for a in img_anns)
+        return counts.most_common(1)[0][0]
+
+    all_splits = {"train": train, "val": val, "test": test}
+    observed = {
+        name: [dominant_label(img_id) for img_id in ids]
+        for name, ids in all_splits.items()
+    }
+    total_zeros = sum(labels.count(0) for labels in observed.values())
+    total_ones = sum(labels.count(1) for labels in observed.values())
+    assert total_zeros == 2
+    assert total_ones == 6
+
+
+def test_dominant_class_split_invalid_fractions():
+    images = [{"id": 1}]
+    annotations = []
+    with pytest.raises(ValueError, match="train_frac and val_frac must be positive"):
+        dominant_class_split(images, annotations, train_frac=0.0, val_frac=0.1)
+    with pytest.raises(ValueError, match="train_frac and val_frac must be positive"):
+        dominant_class_split(images, annotations, train_frac=0.8, val_frac=-0.1)
+    with pytest.raises(ValueError, match="train_frac \\+ val_frac must be less than 1"):
+        dominant_class_split(images, annotations, train_frac=0.8, val_frac=0.2)
+    with pytest.raises(ValueError, match="train_frac \\+ val_frac must be less than 1"):
+        dominant_class_split(images, annotations, train_frac=0.8, val_frac=0.3)
+

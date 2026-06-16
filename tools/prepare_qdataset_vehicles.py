@@ -5,7 +5,11 @@
 import argparse
 import json
 import shutil
+import warnings
+from collections import Counter
 from pathlib import Path
+
+from sklearn.model_selection import ShuffleSplit, StratifiedShuffleSplit
 
 
 TARGET_CATEGORIES = {
@@ -58,8 +62,10 @@ def filter_dataset(images, annotations):
 
 def dominant_class_split(images, annotations, train_frac=0.8, val_frac=0.1, seed=42):
     """Split images into train/val/test stratified by dominant category."""
-    from collections import Counter
-    from sklearn.model_selection import ShuffleSplit, StratifiedShuffleSplit
+    if train_frac <= 0 or val_frac <= 0:
+        raise ValueError("train_frac and val_frac must be positive")
+    if train_frac + val_frac >= 1.0:
+        raise ValueError("train_frac + val_frac must be less than 1")
 
     image_id_to_anns = {}
     for ann in annotations:
@@ -69,6 +75,8 @@ def dominant_class_split(images, annotations, train_frac=0.8, val_frac=0.1, seed
     for img in images:
         anns = image_id_to_anns.get(img["id"], [])
         if not anns:
+            # Fallback label for images without annotations.
+            # filter_dataset normally removes such images before splitting.
             labels.append(-1)
         else:
             counts = Counter(a["category_id"] for a in anns)
@@ -82,6 +90,13 @@ def dominant_class_split(images, annotations, train_frac=0.8, val_frac=0.1, seed
             sss = StratifiedShuffleSplit(n_splits=1, test_size=test_size, random_state=seed)
             return next(sss.split(X, y))
         except ValueError:
+            # Fallback: stratification is impossible when a requested split is
+            # too small to contain at least one example of every class.
+            warnings.warn(
+                f"Stratified split not possible for test_size={test_size}; "
+                "falling back to non-stratified ShuffleSplit",
+                stacklevel=2,
+            )
             ss = ShuffleSplit(n_splits=1, test_size=test_size, random_state=seed)
             return next(ss.split(X))
 
