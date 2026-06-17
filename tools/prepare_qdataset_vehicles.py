@@ -34,6 +34,61 @@ DETRAC_MAPPING = {
     "truck": "van",
 }
 
+EXTRA_SOURCE_CONFIGS = {
+    "augmented-truck.v1i.coco": {
+        "mapping": {
+            "truck": "truck",
+        },
+        "splits": ["train", "valid", "test"],
+    },
+    "vehicle.v1i.coco": {
+        "mapping": {
+            "car": "car",
+            "Bus": "bus",
+            "truck": "truck",
+        },
+        "splits": ["train", "valid", "test"],
+    },
+    "vehicle.v1i.coco(1)": {
+        "mapping": {
+            "Car": "car",
+            "Bus": "bus",
+            "Truck": "truck",
+        },
+        "splits": ["train", "valid", "test"],
+    },
+    "Traffic_Classification_2023.v3i.coco": {
+        "mapping": {
+            "car": "car",
+            "truck": "truck",
+            "van": "van",
+        },
+        "splits": ["train", "valid", "test"],
+    },
+    "Vehicle type.v4i.coco": {
+        "mapping": {
+            "bus": "bus",
+            "cars": "car",
+            "truck": "truck",
+            "van": "van",
+        },
+        "splits": ["train", "valid", "test"],
+    },
+    "Vehicles.v2i.coco": {
+        "mapping": {
+            "bus": "bus",
+            "car": "car",
+            "truck": "truck",
+            "van": "van",
+        },
+        "splits": ["train", "valid", "test"],
+    },
+}
+
+
+def load_extra_source_split(source_name, split_name):
+    raise NotImplementedError("load_extra_source_split is not implemented yet")
+
 
 def remap_categories(annotations, source_id_to_name, source_to_target, name_to_target_id):
     """Remap source category IDs to target IDs according to mappings.

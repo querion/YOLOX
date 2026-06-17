@@ -8,8 +8,10 @@ from pathlib import Path
 from tools.prepare_qdataset_vehicles import (
     build_split_dataset,
     dominant_class_split,
+    EXTRA_SOURCE_CONFIGS,
     filter_dataset,
     load_and_transform,
+    load_extra_source_split,
     load_source,
     main,
     remap_categories,
@@ -783,3 +785,19 @@ def test_main_dry_run_real_sources(tmp_path, monkeypatch, capsys):
         assert total > 0, f"No annotations found for class {class_name}"
 
     assert not output_dir.exists()
+
+
+def test_extra_source_mapping_keys():
+    names = [
+        "augmented-truck.v1i.coco",
+        "vehicle.v1i.coco",
+        "vehicle.v1i.coco(1)",
+        "Traffic_Classification_2023.v3i.coco",
+        "Vehicle type.v4i.coco",
+        "Vehicles.v2i.coco",
+    ]
+    for name in names:
+        assert name in EXTRA_SOURCE_CONFIGS, f"missing config for {name}"
+        cfg = EXTRA_SOURCE_CONFIGS[name]
+        assert "mapping" in cfg
+        assert "splits" in cfg
