@@ -6,6 +6,7 @@ import warnings
 from collections import Counter
 from pathlib import Path
 from tools.prepare_qdataset_vehicles import (
+    add_to_pool,
     build_merged_split_dataset,
     dominant_class_split,
     EXTRA_SOURCE_CONFIGS,
@@ -950,3 +951,35 @@ def test_load_extra_source_split(tmp_path):
         "unmapped_source_class": 3,
         "unknown_target_class": 0,
     }
+
+
+def test_add_to_pool_offsets_zero_based_ids():
+    """Regression test: zero-based extra source IDs must not collide with the pool."""
+    split_pools = {"train": ([], []), "val": ([], []), "test": ([], [])}
+
+    existing_images = [
+        {"id": 1, "file_name": "a.jpg", "height": 10, "width": 10}
+    ]
+    existing_annotations = [
+        {"id": 1, "image_id": 1, "category_id": 0, "bbox": [0, 0, 1, 1], "area": 1, "iscrowd": 0}
+    ]
+    add_to_pool(split_pools, "train", existing_images, existing_annotations)
+
+    extra_images = [
+        {"id": 0, "file_name": "b.jpg", "height": 10, "width": 10}
+    ]
+    extra_annotations = [
+        {"id": 0, "image_id": 0, "category_id": 0, "bbox": [0, 0, 1, 1], "area": 1, "iscrowd": 0}
+    ]
+    add_to_pool(split_pools, "train", extra_images, extra_annotations)
+
+    pool_imgs, pool_anns = split_pools["train"]
+    assert len(pool_imgs) == 2
+    assert len(pool_anns) == 2
+
+    image_ids = [img["id"] for img in pool_imgs]
+    ann_ids = [ann["id"] for ann in pool_anns]
+    assert len(image_ids) == len(set(image_ids)), f"duplicate image IDs: {image_ids}"
+    assert len(ann_ids) == len(set(ann_ids)), f"duplicate annotation IDs: {ann_ids}"
+    assert set(image_ids) == {2, 3}
+    assert set(ann_ids) == {2, 3}

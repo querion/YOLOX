@@ -483,6 +483,32 @@ def build_merged_split_dataset(output_dir, split_name, images, annotations, cate
     return json_path, len(kept_images), len(output_annotations)
 
 
+def _offset_ids(images, annotations, offset):
+    if offset == 0:
+        return images, annotations
+    id_map = {img["id"]: img["id"] + offset for img in images}
+    new_images = []
+    for img in images:
+        new_img = img.copy()
+        new_img["id"] = id_map[img["id"]]
+        new_images.append(new_img)
+    new_annotations = []
+    for ann in annotations:
+        new_ann = ann.copy()
+        new_ann["id"] = ann["id"] + offset
+        new_ann["image_id"] = id_map[ann["image_id"]]
+        new_annotations.append(new_ann)
+    return new_images, new_annotations
+
+
+def add_to_pool(split_pools, split, imgs, anns):
+    pool_imgs, pool_anns = split_pools[split]
+    offset = max((img["id"] for img in pool_imgs), default=0) + 1
+    imgs, anns = _offset_ids(imgs, anns, offset)
+    pool_imgs.extend(imgs)
+    pool_anns.extend(anns)
+
+
 def main():
     parser = argparse.ArgumentParser(description="Prepare Qdataset_vehicles")
     parser.add_argument(
@@ -528,54 +554,30 @@ def main():
         anns = [ann for ann in annotations if ann["image_id"] in id_set]
         return imgs, anns
 
-    def _offset_ids(images, annotations, offset):
-        if offset == 0:
-            return images, annotations
-        id_map = {img["id"]: img["id"] + offset for img in images}
-        new_images = []
-        for img in images:
-            new_img = img.copy()
-            new_img["id"] = id_map[img["id"]]
-            new_images.append(new_img)
-        new_annotations = []
-        for ann in annotations:
-            new_ann = ann.copy()
-            new_ann["id"] = ann["id"] + offset
-            new_ann["image_id"] = id_map[ann["image_id"]]
-            new_annotations.append(new_ann)
-        return new_images, new_annotations
-
     split_pools = {"train": ([], []), "val": ([], []), "test": ([], [])}
-
-    def add_to_pool(split, imgs, anns):
-        pool_imgs, pool_anns = split_pools[split]
-        offset = max((img["id"] for img in pool_imgs), default=0) + 1
-        imgs, anns = _offset_ids(imgs, anns, offset)
-        pool_imgs.extend(imgs)
-        pool_anns.extend(anns)
 
     for imgs, anns in (
         select(noi_images, noi_anns, noi_train_ids),
         select(detrac_images, detrac_anns, detrac_train_ids),
     ):
-        add_to_pool("train", imgs, anns)
+        add_to_pool(split_pools, "train", imgs, anns)
     for imgs, anns in (
         select(noi_images, noi_anns, noi_val_ids),
         select(detrac_images, detrac_anns, detrac_val_ids),
     ):
-        add_to_pool("val", imgs, anns)
+        add_to_pool(split_pools, "val", imgs, anns)
     for imgs, anns in (
         select(noi_images, noi_anns, noi_test_ids),
         select(detrac_images, detrac_anns, detrac_test_ids),
     ):
-        add_to_pool("test", imgs, anns)
+        add_to_pool(split_pools, "test", imgs, anns)
 
     extra_source_results = []
     for extra_path in args.extra:
         result, skip_counts = load_extra_source_split(extra_path)
         extra_source_results.append((extra_path, result, skip_counts))
         for split, (imgs, anns) in result.items():
-            add_to_pool(split, imgs, anns)
+            add_to_pool(split_pools, split, imgs, anns)
 
     categories = [{"id": v, "name": k} for k, v in TARGET_CATEGORIES.items()]
 
