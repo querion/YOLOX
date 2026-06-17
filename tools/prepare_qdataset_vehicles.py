@@ -96,9 +96,10 @@ EXTRA_SPLIT_NAME_MAP = {
 def load_extra_source_split(source_dir):
     """Load an extra COCO source preserving its train/valid/test splits.
 
-    Returns a dict mapping output split names ('train', 'val', 'test') to
-    (images, annotations) tuples. The source directory name is used to look
-    up the mapping configuration in EXTRA_SOURCE_CONFIGS.
+    Returns a tuple ``(pools, skip_counts)`` where ``pools`` is a dict mapping
+    output split names ('train', 'val', 'test') to ``(images, annotations)``
+    tuples, and ``skip_counts`` aggregates skipped annotation reasons for all
+    loaded splits.
     """
     source_dir = Path(source_dir)
     config = EXTRA_SOURCE_CONFIGS.get(source_dir.name)
@@ -111,6 +112,11 @@ def load_extra_source_split(source_dir):
 
     mapping = config["mapping"]
     result = {"train": ([], []), "val": ([], []), "test": ([], [])}
+    total_skip_counts = {
+        "unknown_source_category": 0,
+        "unmapped_source_class": 0,
+        "unknown_target_class": 0,
+    }
 
     for split in config["splits"]:
         split_dir = source_dir / split
@@ -122,13 +128,15 @@ def load_extra_source_split(source_dir):
                 stacklevel=2,
             )
             continue
-        images, annotations, _ = load_and_transform(json_path, split_dir, mapping)
+        images, annotations, skip_counts = load_and_transform(json_path, split_dir, mapping)
         output_split = EXTRA_SPLIT_NAME_MAP[split]
         result_imgs, result_anns = result[output_split]
         result_imgs.extend(images)
         result_anns.extend(annotations)
+        for key in total_skip_counts:
+            total_skip_counts[key] += skip_counts[key]
 
-    return {split: (imgs, anns) for split, (imgs, anns) in result.items()}
+    return {split: (imgs, anns) for split, (imgs, anns) in result.items()}, total_skip_counts
 
 
 def remap_categories(annotations, source_id_to_name, source_to_target, name_to_target_id):
@@ -397,7 +405,7 @@ def validate_split(json_path):
     return len(coco.imgs), len(coco.anns)
 
 
-def build_split_dataset(output_dir, split_name, images, annotations, categories, use_symlink=False):
+def build_merged_split_dataset(output_dir, split_name, images, annotations, categories, use_symlink=False):
     """Write one split: copy images to split/images/ and COCO JSON to annotations/.
 
     Images that cannot be found on disk are dropped from the output JSON along
@@ -487,6 +495,12 @@ def main():
         required=True,
         help="Path to DETRAC COCO JSON file or a Roboflow .coco directory with _annotations.coco.json files",
     )
+    parser.add_argument(
+        "--extra",
+        action="append",
+        default=[],
+        help="Path to an extra COCO source directory (repeatable)",
+    )
     parser.add_argument("--output", required=True, help="Output dataset root")
     parser.add_argument("--seed", type=int, default=42, help="Random seed for split")
     parser.add_argument("--dry-run", action="store_true", help="Validate without writing")
@@ -496,64 +510,117 @@ def main():
     noi_images, noi_anns = load_source(args.noi, NOI_MAPPING, source_name="NOI")
     detrac_images, detrac_anns = load_source(args.detrac, DETRAC_MAPPING, source_name="DETRAC")
 
-    # Avoid ID collisions between the two source datasets before global renumbering.
-    if noi_images:
-        id_offset = max(img["id"] for img in noi_images) + 1
-    else:
-        id_offset = 0
-    for img in detrac_images:
-        img["id"] += id_offset
-    for ann in detrac_anns:
-        ann["image_id"] += id_offset
+    def _maybe_split(images, annotations):
+        if not images:
+            return [], [], []
+        return dominant_class_split(images, annotations, seed=args.seed)
 
-    all_images = noi_images + detrac_images
-    all_annotations = noi_anns + detrac_anns
-    all_images, all_annotations = renumber(all_images, all_annotations)
+    # Renumber each source independently so split IDs are compact.
+    noi_images, noi_anns = renumber(noi_images, noi_anns)
+    detrac_images, detrac_anns = renumber(detrac_images, detrac_anns)
 
-    categories = [{"id": v, "name": k} for k, v in TARGET_CATEGORIES.items()]
-    train_ids, val_ids, test_ids = dominant_class_split(all_images, all_annotations, seed=args.seed)
+    noi_train_ids, noi_val_ids, noi_test_ids = _maybe_split(noi_images, noi_anns)
+    detrac_train_ids, detrac_val_ids, detrac_test_ids = _maybe_split(detrac_images, detrac_anns)
 
-    def select(ids):
+    def select(images, annotations, ids):
         id_set = set(ids)
-        imgs = [img for img in all_images if img["id"] in id_set]
-        anns = [ann for ann in all_annotations if ann["image_id"] in id_set]
+        imgs = [img for img in images if img["id"] in id_set]
+        anns = [ann for ann in annotations if ann["image_id"] in id_set]
         return imgs, anns
 
-    splits = {
-        "train": train_ids,
-        "val": val_ids,
-        "test": test_ids,
-    }
+    def _offset_ids(images, annotations, offset):
+        if offset == 0:
+            return images, annotations
+        id_map = {img["id"]: img["id"] + offset for img in images}
+        new_images = []
+        for img in images:
+            new_img = img.copy()
+            new_img["id"] = id_map[img["id"]]
+            new_images.append(new_img)
+        new_annotations = []
+        for ann in annotations:
+            new_ann = ann.copy()
+            new_ann["id"] = ann["id"] + offset
+            new_ann["image_id"] = id_map[ann["image_id"]]
+            new_annotations.append(new_ann)
+        return new_images, new_annotations
 
-    if args.dry_run:
-        print("Dry run: would create the following splits:")
-        for name, ids in splits.items():
-            imgs, anns = select(ids)
-            counts = Counter(ann["category_id"] for ann in anns)
-            count_str = ", ".join(
-                f"{cat_name}: {counts.get(cat_id, 0)}"
-                for cat_name, cat_id in TARGET_CATEGORIES.items()
-            )
-            print(f"  {name}: {len(imgs)} images, {len(anns)} annotations")
-            print(f"    {count_str}")
-        return
+    split_pools = {"train": ([], []), "val": ([], []), "test": ([], [])}
 
-    for name, ids in splits.items():
-        imgs, anns = select(ids)
-        json_path, num_images, num_annotations = build_split_dataset(
-            args.output, name, imgs, anns, categories, use_symlink=args.symlink
-        )
-        val_images, val_annotations = validate_split(json_path)
-        counts = Counter(ann["category_id"] for ann in anns)
-        count_str = ", ".join(
+    def add_to_pool(split, imgs, anns):
+        pool_imgs, pool_anns = split_pools[split]
+        offset = max((img["id"] for img in pool_imgs), default=0)
+        imgs, anns = _offset_ids(imgs, anns, offset)
+        pool_imgs.extend(imgs)
+        pool_anns.extend(anns)
+
+    for imgs, anns in (
+        select(noi_images, noi_anns, noi_train_ids),
+        select(detrac_images, detrac_anns, detrac_train_ids),
+    ):
+        add_to_pool("train", imgs, anns)
+    for imgs, anns in (
+        select(noi_images, noi_anns, noi_val_ids),
+        select(detrac_images, detrac_anns, detrac_val_ids),
+    ):
+        add_to_pool("val", imgs, anns)
+    for imgs, anns in (
+        select(noi_images, noi_anns, noi_test_ids),
+        select(detrac_images, detrac_anns, detrac_test_ids),
+    ):
+        add_to_pool("test", imgs, anns)
+
+    extra_source_results = []
+    for extra_path in args.extra:
+        result, skip_counts = load_extra_source_split(extra_path)
+        extra_source_results.append((extra_path, result, skip_counts))
+        for split, (imgs, anns) in result.items():
+            add_to_pool(split, imgs, anns)
+
+    categories = [{"id": v, "name": k} for k, v in TARGET_CATEGORIES.items()]
+
+    for name, (imgs, anns) in split_pools.items():
+        if not imgs:
+            raise ValueError(f"{name} split has zero images after merging sources")
+
+    def _format_counts(annotations):
+        counts = Counter(ann["category_id"] for ann in annotations)
+        return ", ".join(
             f"{cat_name}: {counts.get(cat_id, 0)}"
             for cat_name, cat_id in TARGET_CATEGORIES.items()
         )
-        print(
-            f"Wrote {name}: {num_images} images, "
-            f"{num_annotations} annotations"
+
+    if args.dry_run:
+        print("Dry run: would create the following splits:")
+        for name, (imgs, anns) in split_pools.items():
+            print(f"  {name}: {len(imgs)} images, {len(anns)} annotations")
+            print(f"    {_format_counts(anns)}")
+        for extra_path, _, skip_counts in extra_source_results:
+            total_skipped = sum(skip_counts.values())
+            parts = ", ".join(
+                f"{key.replace('_', ' ')}: {count}"
+                for key, count in skip_counts.items()
+                if count
+            )
+            print(
+                f"Extra {Path(extra_path).name}: skipped {total_skipped} annotations"
+                + (f" ({parts})" if parts else "")
+            )
+        return
+
+    output_dir = Path(args.output)
+    if output_dir.exists():
+        shutil.rmtree(output_dir)
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    for name, (imgs, anns) in split_pools.items():
+        imgs, anns = renumber(imgs, anns)
+        json_path, num_images, num_annotations = build_merged_split_dataset(
+            output_dir, name, imgs, anns, categories, use_symlink=args.symlink
         )
-        print(f"  {count_str}")
+        val_images, val_annotations = validate_split(json_path)
+        print(f"Wrote {name}: {num_images} images, {num_annotations} annotations")
+        print(f"  {_format_counts(anns)}")
         print(
             f"  Validated {json_path.name}: {val_images} images, "
             f"{val_annotations} annotations"
