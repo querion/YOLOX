@@ -953,6 +953,47 @@ def test_load_extra_source_split(tmp_path):
     }
 
 
+def test_add_to_pool_offsets_annotation_ids():
+    """Regression test: separate image/annotation offsets prevent ID collisions."""
+    pool_images = [
+        {"id": 1, "file_name": "a.jpg", "height": 10, "width": 10},
+        {"id": 2, "file_name": "b.jpg", "height": 10, "width": 10},
+    ]
+    pool_annotations = [
+        {"id": 1, "image_id": 1, "category_id": 0, "bbox": [0, 0, 1, 1], "area": 1, "iscrowd": 0},
+        {"id": 2, "image_id": 1, "category_id": 0, "bbox": [0, 0, 1, 1], "area": 1, "iscrowd": 0},
+        {"id": 3, "image_id": 2, "category_id": 0, "bbox": [0, 0, 1, 1], "area": 1, "iscrowd": 0},
+        {"id": 4, "image_id": 2, "category_id": 0, "bbox": [0, 0, 1, 1], "area": 1, "iscrowd": 0},
+    ]
+    split_pools = {
+        "train": (list(pool_images), list(pool_annotations)),
+        "val": ([], []),
+        "test": ([], []),
+    }
+
+    extra_images = [
+        {"id": 1, "file_name": "c.jpg", "height": 10, "width": 10}
+    ]
+    extra_annotations = [
+        {"id": 1, "image_id": 1, "category_id": 0, "bbox": [0, 0, 1, 1], "area": 1, "iscrowd": 0}
+    ]
+    add_to_pool(split_pools, "train", extra_images, extra_annotations)
+
+    pool_imgs, pool_anns = split_pools["train"]
+    assert len(pool_imgs) == 3
+    assert len(pool_anns) == 5
+
+    ann_ids = [ann["id"] for ann in pool_anns]
+    assert len(ann_ids) == len(set(ann_ids)), f"duplicate annotation IDs: {ann_ids}"
+
+    image_ids = [img["id"] for img in pool_imgs]
+    assert len(image_ids) == len(set(image_ids)), f"duplicate image IDs: {image_ids}"
+
+    # Existing IDs are preserved; new IDs are offset by separate maxima.
+    assert set(image_ids) == {1, 2, 4}
+    assert set(ann_ids) == {1, 2, 3, 4, 6}
+
+
 def test_add_to_pool_offsets_zero_based_ids():
     """Regression test: zero-based extra source IDs must not collide with the pool."""
     split_pools = {"train": ([], []), "val": ([], []), "test": ([], [])}
@@ -983,3 +1024,4 @@ def test_add_to_pool_offsets_zero_based_ids():
     assert len(ann_ids) == len(set(ann_ids)), f"duplicate annotation IDs: {ann_ids}"
     assert set(image_ids) == {2, 3}
     assert set(ann_ids) == {2, 3}
+

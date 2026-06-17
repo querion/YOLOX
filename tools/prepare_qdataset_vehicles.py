@@ -105,9 +105,19 @@ def load_extra_source_split(source_dir):
     config = EXTRA_SOURCE_CONFIGS.get(source_dir.name)
     if config is None:
         known = ", ".join(sorted(EXTRA_SOURCE_CONFIGS.keys()))
-        raise ValueError(
+        warnings.warn(
             f"Unknown extra source '{source_dir.name}'. "
-            f"Known sources: {known}"
+            f"Known sources: {known}",
+            UserWarning,
+            stacklevel=2,
+        )
+        return (
+            {"train": ([], []), "val": ([], []), "test": ([], [])},
+            {
+                "unknown_source_category": 0,
+                "unmapped_source_class": 0,
+                "unknown_target_class": 0,
+            },
         )
 
     mapping = config["mapping"]
@@ -483,10 +493,10 @@ def build_merged_split_dataset(output_dir, split_name, images, annotations, cate
     return json_path, len(kept_images), len(output_annotations)
 
 
-def _offset_ids(images, annotations, offset):
-    if offset == 0:
+def _offset_ids(images, annotations, image_offset, annotation_offset):
+    if image_offset == 0 and annotation_offset == 0:
         return images, annotations
-    id_map = {img["id"]: img["id"] + offset for img in images}
+    id_map = {img["id"]: img["id"] + image_offset for img in images}
     new_images = []
     for img in images:
         new_img = img.copy()
@@ -495,7 +505,7 @@ def _offset_ids(images, annotations, offset):
     new_annotations = []
     for ann in annotations:
         new_ann = ann.copy()
-        new_ann["id"] = ann["id"] + offset
+        new_ann["id"] = ann["id"] + annotation_offset
         new_ann["image_id"] = id_map[ann["image_id"]]
         new_annotations.append(new_ann)
     return new_images, new_annotations
@@ -503,8 +513,9 @@ def _offset_ids(images, annotations, offset):
 
 def add_to_pool(split_pools, split, imgs, anns):
     pool_imgs, pool_anns = split_pools[split]
-    offset = max((img["id"] for img in pool_imgs), default=0) + 1
-    imgs, anns = _offset_ids(imgs, anns, offset)
+    image_offset = max((img["id"] for img in pool_imgs), default=0) + 1
+    annotation_offset = max((ann["id"] for ann in pool_anns), default=0) + 1
+    imgs, anns = _offset_ids(imgs, anns, image_offset, annotation_offset)
     pool_imgs.extend(imgs)
     pool_anns.extend(anns)
 
