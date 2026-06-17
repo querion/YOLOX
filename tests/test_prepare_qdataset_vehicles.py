@@ -472,7 +472,7 @@ def test_build_merged_split_dataset_cleans_existing_image_dir(tmp_path):
     assert (output_dir / "train" / "images" / "img1.jpg").exists()
 
 
-def test_build_merged_split_dataset(tmp_path):
+def test_build_merged_split_dataset_copies_source_image(tmp_path):
     categories = [{"id": 0, "name": "car"}]
     images = [{"id": 1, "file_name": "img1.jpg", "height": 10, "width": 10}]
     annotations = [

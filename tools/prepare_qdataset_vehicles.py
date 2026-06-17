@@ -549,7 +549,7 @@ def main():
 
     def add_to_pool(split, imgs, anns):
         pool_imgs, pool_anns = split_pools[split]
-        offset = max((img["id"] for img in pool_imgs), default=0)
+        offset = max((img["id"] for img in pool_imgs), default=0) + 1
         imgs, anns = _offset_ids(imgs, anns, offset)
         pool_imgs.extend(imgs)
         pool_anns.extend(anns)
@@ -624,6 +624,18 @@ def main():
         print(
             f"  Validated {json_path.name}: {val_images} images, "
             f"{val_annotations} annotations"
+        )
+
+    for extra_path, _, skip_counts in extra_source_results:
+        total_skipped = sum(skip_counts.values())
+        parts = ", ".join(
+            f"{key.replace('_', ' ')}: {count}"
+            for key, count in skip_counts.items()
+            if count
+        )
+        print(
+            f"Extra {Path(extra_path).name}: skipped {total_skipped} annotations"
+            + (f" ({parts})" if parts else "")
         )
 
 
