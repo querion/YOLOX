@@ -86,8 +86,49 @@ EXTRA_SOURCE_CONFIGS = {
 }
 
 
-def load_extra_source_split(source_name, split_name):
-    raise NotImplementedError("load_extra_source_split is not implemented yet")
+EXTRA_SPLIT_NAME_MAP = {
+    "train": "train",
+    "valid": "val",
+    "test": "test",
+}
+
+
+def load_extra_source_split(source_dir):
+    """Load an extra COCO source preserving its train/valid/test splits.
+
+    Returns a dict mapping output split names ('train', 'val', 'test') to
+    (images, annotations) tuples. The source directory name is used to look
+    up the mapping configuration in EXTRA_SOURCE_CONFIGS.
+    """
+    source_dir = Path(source_dir)
+    config = EXTRA_SOURCE_CONFIGS.get(source_dir.name)
+    if config is None:
+        known = ", ".join(sorted(EXTRA_SOURCE_CONFIGS.keys()))
+        raise ValueError(
+            f"Unknown extra source '{source_dir.name}'. "
+            f"Known sources: {known}"
+        )
+
+    mapping = config["mapping"]
+    result = {"train": ([], []), "val": ([], []), "test": ([], [])}
+
+    for split in config["splits"]:
+        split_dir = source_dir / split
+        json_path = split_dir / "_annotations.coco.json"
+        if not json_path.exists():
+            warnings.warn(
+                f"Missing {split} split for {source_dir.name}; skipping",
+                UserWarning,
+                stacklevel=2,
+            )
+            continue
+        images, annotations, _ = load_and_transform(json_path, split_dir, mapping)
+        output_split = EXTRA_SPLIT_NAME_MAP[split]
+        result_imgs, result_anns = result[output_split]
+        result_imgs.extend(images)
+        result_anns.extend(annotations)
+
+    return result
 
 
 def remap_categories(annotations, source_id_to_name, source_to_target, name_to_target_id):

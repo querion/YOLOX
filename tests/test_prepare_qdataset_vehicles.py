@@ -801,3 +801,40 @@ def test_extra_source_mapping_keys():
         cfg = EXTRA_SOURCE_CONFIGS[name]
         assert "mapping" in cfg
         assert "splits" in cfg
+
+
+def test_load_extra_source_split(tmp_path):
+    source_dir = tmp_path / "vehicle.v1i.coco"
+    (source_dir / "train").mkdir(parents=True)
+    (source_dir / "valid").mkdir(parents=True)
+    (source_dir / "test").mkdir(parents=True)
+
+    for split in ["train", "valid", "test"]:
+        img_dir = source_dir / split
+        (img_dir / f"{split}_img.jpg").write_text("fake")
+        coco = {
+            "categories": [
+                {"id": 0, "name": "car"},
+                {"id": 1, "name": "Bus"},
+                {"id": 2, "name": "truck"},
+                {"id": 3, "name": "Motorcycle"},
+            ],
+            "images": [
+                {"id": 1, "file_name": f"{split}_img.jpg", "height": 10, "width": 10},
+            ],
+            "annotations": [
+                {"id": 1, "image_id": 1, "category_id": 0, "bbox": [0, 0, 1, 1], "area": 1, "iscrowd": 0},
+                {"id": 2, "image_id": 1, "category_id": 1, "bbox": [0, 0, 1, 1], "area": 1, "iscrowd": 0},
+                {"id": 3, "image_id": 1, "category_id": 3, "bbox": [0, 0, 1, 1], "area": 1, "iscrowd": 0},
+            ],
+        }
+        with open(img_dir / "_annotations.coco.json", "w", encoding="utf-8") as f:
+            json.dump(coco, f)
+
+    result = load_extra_source_split(source_dir)
+    assert set(result.keys()) == {"train", "val", "test"}
+    for split in ["train", "val", "test"]:
+        imgs, anns = result[split]
+        assert len(imgs) == 1
+        assert len(anns) == 2
+        assert all(a["category_id"] in {0, 1} for a in anns)
