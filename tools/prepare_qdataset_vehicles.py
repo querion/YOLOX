@@ -128,7 +128,7 @@ def load_extra_source_split(source_dir):
         result_imgs.extend(images)
         result_anns.extend(annotations)
 
-    return result
+    return {split: (imgs, anns) for split, (imgs, anns) in result.items()}
 
 
 def remap_categories(annotations, source_id_to_name, source_to_target, name_to_target_id):

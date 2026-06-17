@@ -834,6 +834,7 @@ def test_load_extra_source_split(tmp_path):
     result = load_extra_source_split(source_dir)
     assert set(result.keys()) == {"train", "val", "test"}
     for split in ["train", "val", "test"]:
+        assert isinstance(result[split], tuple)
         imgs, anns = result[split]
         assert len(imgs) == 1
         assert len(anns) == 2
