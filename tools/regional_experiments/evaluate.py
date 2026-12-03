@@ -64,6 +64,7 @@ def run(args: argparse.Namespace) -> None:
         totals[region] += 1
         values = {k: '' for k in outputs}
         matched, detector_route, classifier_route = False, None, None
+        detector_confidence = None
         if detection is not None:
             overlaps = iou(detection[:, :4], torch.tensor(box, device=args.device))
             best = int(overlaps.argmax())
@@ -72,6 +73,7 @@ def run(args: argparse.Namespace) -> None:
             if matched:
                 found[region] += 1
                 detector_route = REGIONS[int(detection[best, 6])] if classes == 3 else 'cis'
+                detector_confidence = float(detection[best, 5])
                 correct[region] += detector_route == region
                 confusion[region, detector_route] += 1
                 ratio = min(size / image.shape[0], size / image.shape[1])
@@ -92,6 +94,7 @@ def run(args: argparse.Namespace) -> None:
         private.append({'id': row['id'], 'group_id': target['group_id'], 'region': region,
                         'expected': target['text_canonical'], 'matched': matched,
                         'detector_route': detector_route, 'classifier_route': classifier_route,
+                        'detector_confidence': detector_confidence,
                         'predictions': values,
                         'correct': {k: canonical(v) == target['text_canonical'] for k, v in values.items()}})
     metrics = {r: {'count': n, 'geometric_recall': found[r] / n,
