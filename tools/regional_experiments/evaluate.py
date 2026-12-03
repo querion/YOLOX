@@ -23,14 +23,16 @@ def run(args: argparse.Namespace) -> None:
     from regional_experiments.evaluate import FixedSlot, Session, probabilities, scores
     from regional_experiments.manifest import canonical
     import onnxruntime as ort
-    ort.preload_dlls()
+    if args.device == 'cuda':
+        ort.preload_dlls()
+    provider = 'CUDAExecutionProvider' if args.device == 'cuda' else 'CPUExecutionProvider'
     torch.set_num_threads(4)
     cv2.setNumThreads(1)
     args.output.mkdir(parents=True, exist_ok=False)
     checkpoint = torch.load(args.checkpoint, weights_only=True, map_location='cpu')
     model = make_model(checkpoint['classes'])
     model.load_state_dict(checkpoint['model'])
-    model.eval().cuda()
+    model.eval().to(args.device)
     size, classes = checkpoint['size'], checkpoint['classes']
     q, o = args.qanpr_root, args.ocr_root
     paths = {
@@ -40,8 +42,8 @@ def run(args: argparse.Namespace) -> None:
                o / 'platesmania_china_finetuning/outputs/2026-07-30_20-04-05/plate_config.yaml'),
         'mn': (q / 'models/ocr/2026-07-30_19-25-50_mongolia.onnx',
                o / 'platesmania_finetuning/outputs/mongolia/2026-07-30_19-25-50/plate_config.yaml')}
-    recognizers = {r: FixedSlot(*p, 'CUDAExecutionProvider') for r, p in paths.items()}
-    classifier = Session(q / 'models/classifier/efficientnet-b0-country.onnx', 'CUDAExecutionProvider')
+    recognizers = {r: FixedSlot(*p, provider) for r, p in paths.items()}
+    classifier = Session(q / 'models/classifier/efficientnet-b0-country.onnx', provider)
     rows = [r for r in json.loads(args.manifest.read_text())['rows'] if r['split'] == args.split]
     # Text lives in the OCR manifest, joined by opaque id; never infer it from pixels.
     ocr_rows = {r['id']: r for r in json.loads(args.ocr_manifest.read_text())['rows']}
@@ -56,14 +58,14 @@ def run(args: argparse.Namespace) -> None:
         if image is None:
             raise ValueError('unreadable full frame')
         tensor, box = prepare(image, row['bbox_xyxy'], size)
-        detection = postprocess(model(torch.from_numpy(tensor[None]).cuda().float()), classes,
+        detection = postprocess(model(torch.from_numpy(tensor[None]).to(args.device).float()), classes,
                                 .25, .45, class_agnostic=True)[0]
         region = row['region']
         totals[region] += 1
         values = {k: '' for k in outputs}
         matched, detector_route, classifier_route = False, None, None
         if detection is not None:
-            overlaps = iou(detection[:, :4], torch.tensor(box, device='cuda'))
+            overlaps = iou(detection[:, :4], torch.tensor(box, device=args.device))
             best = int(overlaps.argmax())
             matched = bool(overlaps[best] >= .5)
             unmatched += len(detection) - int(matched)
@@ -95,6 +97,7 @@ def run(args: argparse.Namespace) -> None:
     metrics = {r: {'count': n, 'geometric_recall': found[r] / n,
                    'class_correct_recall': correct[r] / n} for r, n in totals.items()}
     report = {'split': args.split, 'classes': classes, 'count': len(rows), 'epoch': checkpoint['epoch'],
+              'device': args.device, 'ocr_provider': provider,
               'checkpoint_sha256': hashlib.sha256(args.checkpoint.read_bytes()).hexdigest(),
               'manifest_sha256': hashlib.sha256(args.manifest.read_bytes()).hexdigest(),
               'regions': metrics, 'scores': {k: scores(targets, v) for k, v in outputs.items()},
@@ -120,6 +123,7 @@ def main() -> None:
     for name in ('manifest', 'ocr-manifest', 'qanpr-root', 'ocr-root', 'checkpoint', 'output'):
         parser.add_argument('--' + name, type=Path, required=True)
     parser.add_argument('--split', choices=['dev', 'regression_test'], default='regression_test')
+    parser.add_argument('--device', choices=['cpu', 'cuda'], default='cuda')
     run(parser.parse_args())
 
 
