@@ -51,3 +51,17 @@ class-correct target recall selects the checkpoint, without opening test data.
 No mosaic is used because other plates in a source image may be unlabelled.
 The paired pilot measures geometric and class-correct recall at IoU 0.5;
 unmatched predictions are reported separately and are not certified false positives.
+
+## Frozen actual-crop evaluation
+
+`tools.regional_experiments.evaluate` measures the selected detector with the
+existing specialist OCRs, using oracle region, separate classifier and detector
+region. A missed target counts as an OCR failure. It exports a checked ONNX graph.
+
+`tools.regional_experiments.evaluate_ctc` evaluates D0-U, D1-U and D1-M on CPU
+without competing with GPU training. Supply `--ocr-run NAME CHECKPOINT` for each
+frozen experimental recognizer and `--ocr-root` for the sibling experiment code.
+It computes shared features once per crop, then diagnostic oracle/detector/self
+head predictions. These counterfactual evaluation loops are not latency claims.
+Both evaluators use IoU matching to the annotated target; they retain the weak
+annotation and historical-selection limitations above, and save no cropped photos.
