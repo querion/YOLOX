@@ -32,3 +32,22 @@ cropped plates; additional plates in a frame may be unlabelled. A paired pilot
 can test region separability and runtime effects on this slice, but cannot prove
 production recall, false-positive rate or unbiased end-to-end accuracy. Independent
 manual full-frame annotation and negatives remain necessary for promotion.
+
+## Matched detector pilot
+
+```bash
+python -m pytest tests/test_regional_recovery.py tests/test_regional_pilot.py -q -p no:cacheprovider
+python -u -m tools.regional_experiments.pilot \
+  --manifest "$BOX_MANIFEST" --datasets-root "$DATASETS_ROOT" \
+  --checkpoint "$PLATE_CHECKPOINT" --output "$OUTPUT_DIR" --classes 1
+```
+
+Repeat with `--classes 3` and a new output directory. Both arms use the existing
+plate Nano checkpoint, 640x640 BGR raw pixels, the same sample order, AdamW,
+15 epochs and patience 5. The three-class head replicates the original class
+weights at initialization; all other tensors are identical. Development
+class-correct target recall selects the checkpoint, without opening test data.
+`--smoke --epochs 1` is an execution check only. Images are cached in RAM only.
+No mosaic is used because other plates in a source image may be unlabelled.
+The paired pilot measures geometric and class-correct recall at IoU 0.5;
+unmatched predictions are reported separately and are not certified false positives.
