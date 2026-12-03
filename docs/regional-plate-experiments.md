@@ -1,0 +1,34 @@
+# Regional plate experiment (WSL, annotation-only)
+
+This isolated pilot tests one-class versus three-class (`cis`, `cn`, `mn`)
+YOLOX on the same images. No production model is changed. Use a new Linux Python
+environment as requested for this experiment, not the existing Windows env.
+
+## Recover existing crop provenance
+
+Country is inherited from the PlatesMania source directory. The old crop log
+retains source/crop relationships but not coordinates. Recover coordinates by
+matching the actual JPEG crop to the full photograph at the original scale.
+Reject correlation below 0.98, non-unique peaks and crops without sufficient
+texture. Mongolia source linkage applies the documented underscore and Y/Ү
+filename corrections before canonical label comparison. Images are never copied.
+
+```bash
+python -m pytest tests/test_regional_recovery.py -q -p no:cacheprovider
+python -u -m tools.regional_experiments.recover \
+  --ocr-manifest "$OCR_MANIFEST" --crop-log "$CROP_LOG" \
+  --datasets-root "$DATASETS_ROOT" --output "$OUTPUT_DIR" \
+  --train-per-region 1000 --eval-per-region 150
+```
+
+The 2026-12-03 WSL run recovered 3,899 of 3,900 selected records:
+2,999 training (999 CIS, 1,000 CN, 1,000 MN), 450 development and 450 historical
+regression records (150 per region each). One candidate had no unique match.
+No source-image hash crossed splits; original OCR grouping is retained.
+
+These are **historical detector-derived boxes**, not independently reviewed
+ground truth. The selection includes only historically detected, successfully
+cropped plates; additional plates in a frame may be unlabelled. A paired pilot
+can test region separability and runtime effects on this slice, but cannot prove
+production recall, false-positive rate or unbiased end-to-end accuracy. Independent
+manual full-frame annotation and negatives remain necessary for promotion.
