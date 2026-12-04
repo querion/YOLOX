@@ -1,4 +1,4 @@
-"""Train YOLOX regional classification while preserving localization weights."""
+"""Adapt YOLOX region classes with classification-only or full-detector training."""
 
 import argparse
 from collections import Counter
@@ -47,7 +47,7 @@ def frozen_hash(model: nn.Module) -> str:
 def sample_order(
     rows: list[dict], generator: torch.Generator, sampling: str
 ) -> torch.Tensor:
-    """Optionally balance four development strata, independently of test prevalence."""
+    """Optionally balance four training strata, independently of test prevalence."""
     if sampling == "natural":
         return torch.randperm(len(rows), generator=generator)
     counts = Counter(row["stratum"] for row in rows)
@@ -355,7 +355,7 @@ def run(args: argparse.Namespace) -> None:
 
 
 def main() -> None:
-    """Run the frozen-localization repair in the dedicated WSL environment."""
+    """Run the selected adaptation scope in the dedicated WSL environment."""
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("manifest", "datasets-root", "checkpoint", "output"):
         parser.add_argument("--" + name, type=Path, required=True)
