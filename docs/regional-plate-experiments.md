@@ -86,3 +86,50 @@ The requested 1,350-record extension contains 900 CIS, 300 China and 150 Mongoli
 including the original 450. Model weights, thresholds and v2 text labels stay
 frozen. Report both sample-weighted accuracy and equal-region macro accuracy;
 the new composition is not comparable to the old balanced micro score alone.
+
+## Repair regional routing with Russian full frames
+
+The original regional detector training lacked Russia. The user identifies
+`AUTO.RIA` as Russian full-frame data; its single-class YOLO boxes supply all
+targets, including multi-plate frames. `russia_manifest` combines 6,000 source
+train and 600 source val frames with existing regional replay. The full source
+test and previous 1,350-frame regression remain held out. Country is supplied
+at dataset level, not inferred from OCR predictions. Plate text is not needed
+for this regional classification task and remains unannotated in AUTO.RIA.
+
+The builder hashes original files, decoded pixels and full-frame dHash, closes
+links transitively, rejects cross-split components, and selects ascending file
+hash/path without predictions. Exact-dHash grouping is a conservative duplicate
+check, not vehicle-identity certification. All source photos remain in place.
+`--inventory` can reuse a freshly generated immutable source inventory; do not
+reuse stale hashes after source changes. The training reader verifies each
+selected image's file hash before decoding.
+
+```bash
+python -m tools.regional_experiments.russia_manifest \
+  --base-manifest "$EXPANDED_BOX_MANIFEST" --datasets-root "$DATASETS_ROOT" \
+  --output "$RUSSIA_DATA_DIR"
+python -m tools.regional_experiments.train_region_branch \
+  --manifest "$RUSSIA_DATA_DIR/train_dev.json" --datasets-root "$DATASETS_ROOT" \
+  --checkpoint "$ORIGINAL_ONE_CLASS_CHECKPOINT" --output "$RUSSIA_RUN_DIR"
+```
+
+The repair starts from the original one-class plate detector. Only
+`head.cls_convs` and `head.cls_preds` train; all backbone, objectness and box
+parameters **and BatchNorm buffers** stay frozen. A final hash assertion checks
+that invariant. Classification scores can still change post-NMS recall, so the
+development selection gate permits at most one percentage point recall loss
+against the starting detector in each of RU, other CIS, CN and MN. Among eligible
+epochs, equal-stratum found-and-correct-region recall chooses `best.pt`.
+Defaults are 20 epochs, patience 6, batch 32, AdamW lr 0.001 with cosine decay,
+seed 20261204, 640px input, confidence 0.25/NMS 0.45, TF32 disabled.
+No test records are accepted by the training CLI. No eligible checkpoint means
+an explicit failure, not silent promotion. `--smoke --epochs 1
+--max-recall-drop 1` is an execution-only check, never the quality gate.
+
+Training preserves every target per frame and caches resized images in RAM only.
+The selected checkpoint is exported to checked ONNX. Runtime defaults and the
+separate EfficientNet crop classifier are unchanged. Compare the repaired D1
+with the old D1, current detector and classifier control on held-out Russian and
+existing non-Russian tests before making any deployment decision. Historical
+pretraining exposure is still not independently excluded.
