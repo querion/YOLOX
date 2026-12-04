@@ -65,3 +65,24 @@ It computes shared features once per crop, then diagnostic oracle/detector/self
 head predictions. These counterfactual evaluation loops are not latency claims.
 Both evaluators use IoU matching to the annotated target; they retain the weak
 annotation and historical-selection limitations above, and save no cropped photos.
+
+## Extend a frozen test without retraining
+
+`extend_test` retains every base manifest row, including train/dev, and adds only
+previously unused OCR regression groups. It rejects source frames shared with
+detector train/dev and repeated test frames/groups, then fills regional quotas
+in opaque-id order. Failed crop matching is skipped without consulting model
+predictions. Insufficient independent records raises an error instead of
+duplicating images or borrowing from train/dev.
+
+```bash
+python -m tools.regional_experiments.extend_test \
+  --base-manifest "$BASE_BOX_MANIFEST" --ocr-manifest "$OCR_MANIFEST" \
+  --crop-log "$CROP_LOG" --datasets-root "$DATASETS_ROOT" \
+  --counts 900 300 150 --output "$EXPANDED_BOX_DIR"
+```
+
+The requested 1,350-record extension contains 900 CIS, 300 China and 150 Mongolia,
+including the original 450. Model weights, thresholds and v2 text labels stay
+frozen. Report both sample-weighted accuracy and equal-region macro accuracy;
+the new composition is not comparable to the old balanced micro score alone.
