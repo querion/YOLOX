@@ -133,3 +133,12 @@ separate EfficientNet crop classifier are unchanged. Compare the repaired D1
 with the old D1, current detector and classifier control on held-out Russian and
 existing non-Russian tests before making any deployment decision. Historical
 pretraining exposure is still not independently excluded.
+
+If classification-only development results remain inadequate, `--scope all`
+allows the entire detector to adapt; the frozen-localization assertion then does
+not apply, but the per-stratum geometry gate still does. `--sampling strata`
+draws seeded, equally weighted RU/other-CIS/CN/MN samples with replacement for
+one manifest-sized epoch. Dataset and production-test proportions do not change.
+For this full adaptation use `--lr 0.0001`; the default 0.001 is for the small
+classification-only branch. Select the training scope on development evidence,
+never the held-out test. Record rejected/aborted trials as such.

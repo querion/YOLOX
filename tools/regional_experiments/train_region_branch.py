@@ -44,6 +44,19 @@ def frozen_hash(model: nn.Module) -> str:
     return value.hexdigest()
 
 
+def sample_order(
+    rows: list[dict], generator: torch.Generator, sampling: str
+) -> torch.Tensor:
+    """Optionally balance four development strata, independently of test prevalence."""
+    if sampling == "natural":
+        return torch.randperm(len(rows), generator=generator)
+    counts = Counter(row["stratum"] for row in rows)
+    weights = torch.tensor(
+        [1 / counts[row["stratum"]] for row in rows], dtype=torch.double
+    )
+    return torch.multinomial(weights, len(rows), replacement=True, generator=generator)
+
+
 def match(boxes: torch.Tensor, targets: torch.Tensor) -> list[tuple[int, int]]:
     """Match every labelled box at IoU 0.5 without counting duplicate detections."""
     if not len(boxes) or not len(targets):
@@ -205,7 +218,8 @@ def run(args: argparse.Namespace) -> None:
     print("RAM preload complete", {s: len(v) for s, v in rows.items()}, flush=True)
     model = make_model(3)
     transfer(model, args.checkpoint)
-    freeze_localization(model)
+    if args.scope == "classification":
+        freeze_localization(model)
     model.cuda()
     before = frozen_hash(model)
     baseline = make_model(1)
@@ -250,10 +264,13 @@ def run(args: argparse.Namespace) -> None:
     generator = torch.Generator().manual_seed(args.seed)
     started = time.perf_counter()
     for epoch in range(1, args.epochs + 1):
-        training_mode(model)
+        if args.scope == "classification":
+            training_mode(model)
+        else:
+            model.train()
         total_loss = 0.0
         epoch_started = time.perf_counter()
-        for indices in torch.randperm(len(rows["train"]), generator=generator).split(
+        for indices in sample_order(rows["train"], generator, args.sampling).split(
             args.batch_size
         ):
             images = data["train"][0][indices].cuda().float()
@@ -301,13 +318,14 @@ def run(args: argparse.Namespace) -> None:
         print(json.dumps(item), flush=True)
         if last and epoch - last >= args.patience:
             break
-    if frozen_hash(model) != before:
+    unchanged = frozen_hash(model) == before
+    if args.scope == "classification" and not unchanged:
         raise RuntimeError("frozen localization parameters/buffers changed")
     result = {
         "epochs": epoch,
         "best_epoch": last,
         "elapsed_seconds": time.perf_counter() - started,
-        "frozen_localization_unchanged": True,
+        "frozen_localization_unchanged": unchanged,
         "test_opened": False,
     }
     if last:
@@ -350,6 +368,10 @@ def main() -> None:
     parser.add_argument("--max-recall-drop", type=float, default=0.01)
     parser.add_argument("--max-preload-mib", type=int, default=15000)
     parser.add_argument("--smoke", action="store_true")
+    parser.add_argument(
+        "--scope", choices=["classification", "all"], default="classification"
+    )
+    parser.add_argument("--sampling", choices=["natural", "strata"], default="natural")
     args = parser.parse_args()
     if (
         min(

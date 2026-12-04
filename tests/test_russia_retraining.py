@@ -16,6 +16,7 @@ from tools.regional_experiments.train_region_branch import (
     frozen_hash,
     match,
     training_mode,
+    sample_order,
 )
 
 
@@ -81,3 +82,17 @@ def test_training_step_preserves_frozen_parameters_and_batchnorm():
     optimizer.step()
     assert frozen_hash(model) == initial
     assert not torch.equal(model.head.cls_preds[0].weight, classifier)
+
+
+def test_stratum_sampling_is_seeded_and_does_not_follow_majority_prevalence():
+    rows = [{"stratum": "ru"}] * 9000 + [
+        {"stratum": s} for s in ("cis", "cn", "mn") for _ in range(1000)
+    ]
+    first = sample_order(rows, torch.Generator().manual_seed(4), "strata")
+    second = sample_order(rows, torch.Generator().manual_seed(4), "strata")
+    assert torch.equal(first, second)
+    assert (
+        0.23
+        < sum(rows[i]["stratum"] == "ru" for i in first.tolist()) / len(first)
+        < 0.27
+    )
